@@ -23,6 +23,7 @@ renderer (React) --IPC--> main process
 | Each task declares its files. Tasks of a project run together only when those do not overlap. A task without files runs alone | All members share one working tree |
 | An edit outside the declared files reserves the file, or is refused when another task has it. The refused task waits, then resumes | The plan can be wrong about files |
 | A gate can postpone its check until no other task runs (`retry_alone`) | Unfinished work of another task can break a build or a test |
+| A snapshot before and after each run, as git trees in a store of the app (`src/main/changes.ts`) | The project can hold older edits and several tasks run at once, so `git diff` cannot tell who changed what |
 | Role text is appended to Claude's prompt. Other agents get it in the first message | The default system prompt stays in force |
 | Claude and Command Code run in mode `default`. OpenCode gets `ask` for edits and commands | A profile in mode `auto` pushed to a remote without a question |
 
@@ -38,4 +39,4 @@ in_progress or in_review -> needs_discussion -> back to the member who asked
 `src/main/policy.ts` decides. Workers edit inside the project. Gates edit nothing. The orchestrator edits Markdown in the project and in the journal vault. Commands that publish or destroy ask the user. This is a text match on the command and not a sandbox: a script that an agent writes can pass it, and a gate can still change files through the shell. File reservations have the same limit: they cover the edit tools, not shell commands.
 
 ## Data
-`~/Library/Application Support/Ezadev Orchestrator/orchestrator.db`. PRD, tech spec, and decisions of a request go to `docs/orchestrator/<date>-<id>-<title>/` in the user's project.
+`~/Library/Application Support/Ezadev Orchestrator/orchestrator.db`. Snapshots are in `snapshots/` next to it. They hold copies of project files that `.gitignore` does not exclude. For a git project they read existing objects from the user's repository, so an aggressive `git gc` there can remove the base of an old diff. PRD, tech spec, and decisions of a request go to `docs/orchestrator/<date>-<id>-<title>/` in the user's project.

@@ -1,9 +1,9 @@
-import { Check, CornerDownRight, FileLock2, ListChecks, MessageCircleQuestion, OctagonAlert, Pause, Play, Undo2 } from 'lucide-react'
+import { Check, CornerDownRight, FileDiff, FileLock2, ListChecks, MessageCircleQuestion, OctagonAlert, Pause, Play, Undo2 } from 'lucide-react'
 import { isStarted, overlaps } from '../../shared/scope.ts'
 import type { Agent, Role, Snapshot, Task, TaskStatus } from '../../shared/types.ts'
 import { api } from './api.ts'
 import type { Panel } from './App.tsx'
-import { DocumentPanel, TaskPanel } from './Panels.tsx'
+import { ChangesPanel, DocumentPanel, TaskPanel } from './Panels.tsx'
 import { COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, ToolIcon } from './visuals.tsx'
 
 const COLUMNS: { name: string; tone: string; statuses: TaskStatus[]; optional?: boolean }[] = [
@@ -41,6 +41,7 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
             </span>
           )}
         </div>
+        {tasks.length > 0 && <button onClick={() => onPanel({ type: 'changes' })}><FileDiff size={14} />Changes</button>}
         {conversation.phase === 'running' && open && <button onClick={() => attempt(() => api.pauseWork(conversation.id))}><Pause size={14} />Pause</button>}
         {conversation.phase === 'paused' && open && <button className="primary" onClick={() => attempt(() => api.startWork(conversation.id))}><Play size={14} />Resume</button>}
       </header>
@@ -70,7 +71,8 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
           </div>
         </>
       )}
-      {panel?.type === 'task' && <TaskPanel key={panel.id} taskId={panel.id} snapshot={snapshot} roles={roles} agents={agents} onClose={() => onPanel(null)} />}
+      {panel?.type === 'task' && <TaskPanel key={panel.id} taskId={panel.id} snapshot={snapshot} roles={roles} agents={agents} attempt={attempt} onClose={() => onPanel(null)} />}
+      {panel?.type === 'changes' && <ChangesPanel snapshot={snapshot} attempt={attempt} onClose={() => onPanel(null)} />}
       {panel?.type === 'document' && <DocumentPanel conversationId={conversation.id} kind={panel.kind} onClose={() => onPanel(null)} />}
     </aside>
   )

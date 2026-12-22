@@ -159,6 +159,27 @@ export interface Settings {
   parallel: number
 }
 
+export interface FileChange {
+  path: string
+  status: 'added' | 'modified' | 'deleted'
+  added: number
+  removed: number
+  binary: boolean
+  /** Hunks of a unified diff. Null when the file is too large to show. */
+  patch: string | null
+  /** The last task that changed the file. Null when only the orchestrator did. */
+  taskId: number | null
+  committed: boolean
+  /** The file already had uncommitted changes before the agents started. A commit takes those too. */
+  mixed: boolean
+}
+
+export interface ChangeSet {
+  /** Null when the project is not a git repository. */
+  branch: string | null
+  files: FileChange[]
+}
+
 export interface Fonts { all: string[]; fixed: string[] }
 
 export type SettingsTab = 'appearance' | 'team' | 'tasks'
@@ -197,6 +218,10 @@ export interface Api {
   roles(): Promise<Role[]>
   saveRole(role: Role): Promise<void>
   removeRole(id: string): Promise<void>
+  changes(conversationId: number, taskId: number | null): Promise<ChangeSet>
+  /** Returns the short hash of the commit. */
+  commit(conversationId: number, paths: string[], message: string): Promise<string>
+  sendBack(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
   settings(): Promise<Settings>
   fonts(): Promise<Fonts>
   saveSettings(settings: Settings): Promise<void>

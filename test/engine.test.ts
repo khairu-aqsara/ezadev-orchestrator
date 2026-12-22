@@ -15,6 +15,7 @@ let dir: string, store: Store, board: Board, engine: Engine, conversation: numbe
 let script: Record<string, Turn[]>
 let opened: { role: string; sessionId: string | null }[]
 let failOpen: string | null
+let calls: string[]
 
 /** Plays an agent: each prompt of a role runs the next scripted turn of that role. */
 const runner: AgentRunner = {
@@ -58,9 +59,11 @@ beforeEach(() => {
   store = new Store(':memory:')
   for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true })
   board = new Board(store)
-  engine = new Engine(store, board, runner, { changed() {}, permission: async () => true })
+  engine = new Engine(store, board, runner, { begin: async () => {}, end: async () => {} }, {
+    changed() {}, permission: async () => true, attention: (_, a) => void calls.push(a.title)
+  })
   conversation = store.createConversation(store.addProject('p', dir).id)
-  script = {}; opened = []; failOpen = null
+  script = {}; opened = []; failOpen = null; calls = []
 })
 afterEach(() => { engine.shutdown(); rmSync(dir, { recursive: true }) })
 
@@ -71,6 +74,7 @@ test('work goes through review to done, and the orchestrator closes the request'
   await vi.waitFor(() => expect(closing).toContain('All tasks are finished'))
   expect(statuses()).toEqual(['done'])
   expect(phase()).toBe('finished')
+  await vi.waitFor(() => expect(calls).toEqual(['The plan is ready', 'The orchestrator replied', 'The work is finished']))
 })
 
 test('a rejection returns to the same implementor session with the reasons', async () => {
@@ -298,4 +302,18 @@ test('a gate can check again when no other task runs', async () => {
   b.open()
   await vi.waitFor(() => expect(phase()).toBe('finished'))
   expect(again).toBe(true)
+})
+
+test('the user sends a finished task back with comments', async () => {
+  let note = '', closing = ''
+  script = { orchestrator: [() => {}, (_, p) => void (closing = p)], implementor: [submit, (c, p, e) => { note = p; submit(c, p, e) }], reviewer: [approve, approve] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  const { id } = store.tasks(conversation)[0]
+  engine.sendBack(conversation, [{ taskId: id, text: 'a.ts: use a constant' }])
+  expect(() => engine.sendBack(conversation, [{ taskId: id, text: 'again' }])).toThrow('Only a finished task')
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(note).toContain('a.ts: use a constant')
+  await vi.waitFor(() => expect(closing).toContain('sent tasks back with these comments'))
+  expect(store.tasks(conversation)[0].rejections).toBe(0)
 })

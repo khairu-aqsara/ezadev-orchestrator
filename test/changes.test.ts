@@ -1,0 +1,119 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import { Changes } from '../src/main/changes.ts'
+import { Store } from '../src/main/db.ts'
+
+let root: string, dir: string, store: Store, changes: Changes, conversation: number
+const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
+const write = (path: string, text: string): void => writeFileSync(join(dir, path), text)
+const addTask = (...files: string[]): number =>
+  store.addTask({ conversationId: conversation, title: 't', description: '', roleId: 'implementor', criteria: [], gates: [], dependsOn: [], files }).id
+async function begin(taskId: number | null): Promise<number> {
+  const run = store.startRun({ conversationId: conversation, taskId, roleId: 'r', agentLabel: 'a', model: '', purpose: 'work' })
+  await changes.begin(run, conversation)
+  return run
+}
+async function end(run: number): Promise<void> {
+  await changes.end(run)
+  store.endRun(run, 'finished')
+}
+const paths = async (taskId: number | null) => (await changes.list(conversation, taskId)).files.map((f) => f.path)
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'ezadev-')))
+  dir = join(root, 'project')
+  mkdirSync(dir)
+  store = new Store(':memory:')
+  conversation = store.createConversation(store.addProject('p', dir).id)
+  changes = new Changes(join(root, 'snapshots'), store, process.env)
+})
+afterEach(() => rmSync(root, { recursive: true }))
+
+const repo = (): void => {
+  git('init', '-q', '-b', 'main'); git('config', 'user.name', 'T'); git('config', 'user.email', 't@example.com')
+  write('.gitignore', 'secret.txt\nkept.log\n'); write('old.txt', 'one\ntwo\n'); write('mine.txt', 'mine\n'); write('kept.log', 'a\n')
+  git('add', '.'); git('add', '-f', 'kept.log'); git('commit', '-qm', 'first')
+}
+
+test('a run shows its own changes and leaves the repository of the user alone', async () => {
+  repo()
+  write('mine.txt', 'my edit\n'); write('staged.txt', 's\n'); git('add', 'staged.txt')
+  const before = git('status', '--porcelain')
+  const task = addTask()
+  const run = await begin(task)
+  write('old.txt', 'one\n2\n'); write('new file.txt', 'x\n'); write('secret.txt', 'k\n'); write('kept.log', 'b\n'); rmSync(join(dir, 'staged.txt'))
+  await end(run)
+  const { branch, files } = await changes.list(conversation, null)
+  expect(branch).toBe('main')
+  expect(files.map((f) => [f.path, f.status, f.added, f.removed])).toEqual([
+    ['kept.log', 'modified', 1, 1], ['new file.txt', 'added', 1, 0], ['old.txt', 'modified', 1, 1], ['staged.txt', 'deleted', 0, 1]
+  ])
+  expect(files[2].patch).toBe('@@ -1,2 +1,2 @@\n one\n-two\n+2\n')
+  expect(before).toContain('A  staged.txt')
+  expect(git('diff', '--cached', '--name-only')).toBe('staged.txt')
+})
+
+test('tasks that run together get only their own files', async () => {
+  const one = addTask('a.txt'), two = addTask('b.txt')
+  const r1 = await begin(one), r2 = await begin(two)
+  write('a.txt', '1\n'); write('b.txt', '2\n')
+  expect(await paths(one)).toEqual(['a.txt'])
+  await end(r1); await end(r2)
+  expect(await paths(one)).toEqual(['a.txt'])
+  expect(await paths(two)).toEqual(['b.txt'])
+  expect(await paths(null)).toEqual(['a.txt', 'b.txt'])
+})
+
+test('a finished task keeps its result when a later task changes the same file', async () => {
+  const one = addTask('a.txt'), two = addTask('a.txt')
+  const r1 = await begin(one); write('a.txt', '1\n'); await end(r1)
+  write('user.txt', 'by hand\n')
+  const r2 = await begin(two); write('a.txt', '1\n2\n'); await end(r2)
+  expect((await changes.list(conversation, one)).files[0].patch).toContain('+1\n')
+  expect((await changes.list(conversation, one)).files[0].added).toBe(1)
+  const all = (await changes.list(conversation, null)).files
+  expect(all.map((f) => [f.path, f.added, f.taskId])).toEqual([['a.txt', 2, two]])
+})
+
+test('a commit takes only the chosen files', async () => {
+  repo()
+  write('old.txt', 'edited before\n'); write('mine.txt', 'staged edit\n'); git('add', 'mine.txt')
+  const run = await begin(addTask())
+  write('old.txt', 'edited before\nand by the agent\n'); write('[new].txt', 'x\n'); write('later.txt', 'x\n')
+  await end(run)
+  let { files } = await changes.list(conversation, null)
+  expect(files.filter((f) => f.mixed).map((f) => f.path)).toEqual(['old.txt'])
+  await changes.commit(conversation, ['[new].txt', 'old.txt'], '-- add it')
+  expect(git('log', '-1', '--format=%s')).toBe('-- add it')
+  expect(git('show', '--name-only', '--format=').split('\n').sort()).toEqual(['[new].txt', 'old.txt'])
+  expect(git('diff', '--cached', '--name-only')).toBe('mine.txt')
+  ;({ files } = await changes.list(conversation, null))
+  expect(files.filter((f) => f.committed).map((f) => f.path).sort()).toEqual(['[new].txt', 'old.txt'])
+  expect(files.some((f) => f.mixed)).toBe(false)
+})
+
+test('a run that a quit cut off still shows its changes', async () => {
+  const task = addTask('a.txt')
+  await begin(task)
+  write('a.txt', '1\n')
+  store.recoverInterrupted()
+  await changes.recover()
+  expect(store.openChanges()).toEqual([])
+  expect(await paths(task)).toEqual(['a.txt'])
+  expect((await changes.list(conversation, null)).branch).toBeNull()
+})
+
+test('snapshots continue after the repository of the user lost objects', async () => {
+  repo()
+  write('old.txt', 'staged once\n'); git('add', 'old.txt')
+  const one = await begin(addTask()); await end(one)
+  git('reset', '-q', '--hard'); git('prune', '--expire=now')
+  const two = await begin(addTask())
+  write('old.txt', 'by the agent\n')
+  await end(two)
+  expect(store.openChanges()).toEqual([])
+  expect(await paths(null)).toEqual(['old.txt'])
+})

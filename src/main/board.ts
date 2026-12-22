@@ -133,6 +133,22 @@ export class Board {
     return stuck ? 'Recorded. The orchestrator takes over. End your turn.' : 'Recorded. The assignee gets your reasons. End your turn.'
   }
 
+  /** The user looked at the result and wants something else. It does not count toward the rejection limit. */
+  sendBack(conversationId: number, comments: { taskId: number; text: string }[]): void {
+    const tasks = comments.map(({ taskId, text }) => ({ task: this.store.task(taskId)!, text }))
+    for (const { task } of tasks)
+      if (task?.conversationId !== conversationId || task.status !== 'done') throw new BoardError('Only a finished task can go back.')
+    for (const { task, text } of tasks) {
+      this.store.addEvent(task.id, 'User', 'rejected', text)
+      this.store.updateTask(task.id, {
+        status: 'rejected', gateIndex: 0, exclusive: false, parked: true,
+        pendingNote: `The user looked at your work on ${label(task)} and asks for changes. Do them, check the result, and call submit_work again:\n${text}`
+      })
+      this.store.addMessage(conversationId, 'system', `You rejected ${label(task)}. It goes back to the assignee.`)
+    }
+    if (this.store.conversation(conversationId)!.phase === 'finished') this.store.updateConversation(conversationId, { phase: 'running' })
+  }
+
   /** Stops a task that its agent could not finish and tells the orchestrator. */
   block(task: Task, reason: string): void {
     this.store.addEvent(task.id, 'system', 'system', reason)

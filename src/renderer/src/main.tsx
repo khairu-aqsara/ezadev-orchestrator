@@ -9,6 +9,8 @@ import './styles.css'
 const loadSettings = async (): Promise<void> => applySettings(await api.settings())
 window.bridge.on('settings', () => void loadSettings())
 await loadSettings()
-// Both windows load this page. The settings window has its first tab in the address.
-const tab = location.hash.slice(1) as SettingsTab | ''
+// Both windows load this page. The address has the first tab of the settings window, or the conversation to show.
+const target = location.hash.slice(1)
+if (/^\d+$/.test(target)) localStorage.setItem('conversation', target)
+const tab = /^[a-z]+$/.test(target) ? (target as SettingsTab) : null
 createRoot(document.getElementById('root')!).render(tab ? <SettingsWindow first={tab} /> : <App />)

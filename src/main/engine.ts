@@ -31,7 +31,17 @@ export interface AgentRunner {
 export interface EngineHooks {
   changed(conversationId: number): void
   permission(role: Role, actor: Actor, cwd: string, call: ToolCallInfo): Promise<boolean>
+  attention(conversationId: number, attention: Attention): void
 }
+
+/** Records what a run changes in the project. */
+export interface ChangeRecorder {
+  begin(runId: number, conversationId: number): Promise<void>
+  end(runId: number): Promise<void>
+}
+
+/** A moment at which the app needs the user. */
+export interface Attention { title: string; body: string }
 
 const MAX_NUDGES = 2
 const ORCHESTRATOR_IDLE_MS = 10 * 60_000
@@ -63,15 +73,17 @@ export class Engine {
   private board: Board
   private runner: AgentRunner
   private hooks: EngineHooks
+  private changes: ChangeRecorder
   /** By task id. All members share the working tree, so tasks run together only on separate files. */
   private activeTasks = new Map<number, ActiveTask>()
   private orchestrators = new Map<number, OrchestratorSession>()
   private closed = false
 
-  constructor(store: Store, board: Board, runner: AgentRunner, hooks: EngineHooks) {
+  constructor(store: Store, board: Board, runner: AgentRunner, changes: ChangeRecorder, hooks: EngineHooks) {
     this.store = store
     this.board = board
     this.runner = runner
+    this.changes = changes
     this.hooks = hooks
   }
 
@@ -160,7 +172,12 @@ export class Engine {
     const tasks = this.store.tasks(conversationId)
     if (!tasks.every((t) => t.status === 'done' || t.status === 'cancelled')) return
     this.store.updateConversation(conversationId, { phase: 'finished' })
-    this.store.pushInbox(conversationId, 'board',
+    // The orchestrator was not awake when the user sent tasks back.
+    const reported = this.store.messages(conversationId).findLast((m) => m.author === 'orchestrator')?.createdAt ?? ''
+    const asked = tasks.flatMap((t) => this.store.events(t.id)
+      .filter((e) => e.actor === 'User' && e.type === 'rejected' && e.createdAt > reported).map((e) => `T${t.seq}:\n${e.body}`))
+    this.store.pushInbox(conversationId, 'board', (asked.length
+      ? `The user looked at the result and sent tasks back with these comments. The assignees have worked on them:\n${asked.join('\n')}\n\n` : '') +
       'All tasks are finished. Check the result against the PRD. If something is missing, tell the user and create follow-up tasks. Otherwise close the request with a short summary.')
     this.hooks.changed(conversationId)
   }
@@ -191,6 +208,8 @@ export class Engine {
       error = (e as Error).message
     }
     active.handle?.close()
+    // Before other tasks start, so that their changes do not mix in.
+    await this.changes.end(runId)
     if (active.stopped) status = 'cancelled'
     this.store.endRun(runId, status, status === 'failed' ? error : null)
     if (status === 'failed') this.board.block(this.store.task(task.id)!, `${role.name} (${this.runner.label(role.agentId)}) stopped with an error: ${error}`)
@@ -205,6 +224,7 @@ export class Engine {
     const actor: Actor = { conversationId: task.conversationId, roleId: role.id, kind: review ? 'gate' : 'worker', taskId: task.id }
     // A gate starts empty each time, so that it judges the files and not its memory.
     const oldSession = !review && task.sessionAgent === role.agentId ? task.sessionId : null
+    const recorded = this.changes.begin(runId, task.conversationId)
     const handle = await this.runner.open({
       // A tester who is the assignee may write files. The same role as a gate may not.
       role: { ...role, kind: actor.kind }, actor, cwd, sessionId: oldSession,
@@ -212,6 +232,7 @@ export class Engine {
       onPermission: async (call) => (review || this.claim(task.id, active, call, cwd)) && this.hooks.permission(role, actor, cwd, call)
     })
     active.handle = handle
+    await recorded
     if (active.stopped) return
     if (!review) this.store.updateTask(task.id, { sessionId: handle.sessionId, sessionAgent: role.agentId })
 
@@ -273,7 +294,9 @@ export class Engine {
     })
     this.hooks.changed(conversationId)
 
+    let failure: string | null = null
     try {
+      const recorded = this.changes.begin(session.runId, conversationId)
       const news = inbox.map((m) => (m.source === 'user' ? m.text : `<board_event>\n${m.text}\n</board_event>`)).join('\n\n')
       let prompt = news
       if (!session.handle) {
@@ -286,6 +309,7 @@ export class Engine {
         this.store.updateConversation(conversationId, { sessionId: session.handle.sessionId, sessionAgent: role.agentId })
         if (!session.handle.resumed) prompt = this.introduction(conversationId, inbox) + news
       }
+      await recorded
       if (!session.stopped) await session.handle.prompt(prompt)
       this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'finished')
@@ -295,9 +319,13 @@ export class Engine {
       // The message stays in the chat. Dropping it here prevents an endless retry.
       this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'failed', (e as Error).message)
-      if (!session.stopped)
-        this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${(e as Error).message}\nSend another message to continue.`)
+      if (!session.stopped) {
+        failure = (e as Error).message
+        this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${failure}\nSend another message to continue.`)
+      }
     }
+    await this.changes.end(session.runId)
+    if (!session.stopped && !this.closed) this.callUser(conversationId, inbox.some((m) => m.source === 'user'), session.messageId === null ? '' : session.text, failure)
     this.recorders.delete(session.runId)
     session.busy = false
     session.idle = setTimeout(() => {
@@ -307,6 +335,20 @@ export class Engine {
     session.idle.unref()
     this.hooks.changed(conversationId)
     this.tick()
+  }
+
+  /** After a turn of the orchestrator, the user may have to answer, approve, or look at the result. */
+  private callUser(conversationId: number, answersUser: boolean, reply: string, failure: string | null): void {
+    const conversation = this.store.conversation(conversationId)
+    if (!conversation || this.store.inbox(conversationId).length) return
+    const tasks = this.store.tasks(conversationId)
+    const stuck = tasks.find((t) => t.status === 'blocked')
+    const title = failure !== null ? 'The orchestrator stopped'
+      : conversation.phase === 'planning' && tasks.some((t) => t.status === 'todo') ? 'The plan is ready'
+        : answersUser ? 'The orchestrator replied'
+          : conversation.phase === 'finished' ? 'The work is finished'
+            : stuck ? `T${stuck.seq} is blocked` : null
+    if (title) this.hooks.attention(conversationId, { title, body: failure ?? reply })
   }
 
   /** Context for an orchestrator session that knows nothing: a new request, or a switch to another agent. */
@@ -395,6 +437,12 @@ export class Engine {
 
   startWork(conversationId: number): void {
     this.board.startWork(conversationId)
+    this.hooks.changed(conversationId)
+    this.tick()
+  }
+
+  sendBack(conversationId: number, comments: { taskId: number; text: string }[]): void {
+    this.board.sendBack(conversationId, comments)
     this.hooks.changed(conversationId)
     this.tick()
   }

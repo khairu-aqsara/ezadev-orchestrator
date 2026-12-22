@@ -4,7 +4,7 @@ declare global {
   interface Window {
     bridge: {
       call(method: string, args: unknown[]): Promise<any>
-      on(channel: 'changed' | 'settings' | 'sidebar' | 'tab', listener: (value: any) => void): () => void
+      on(channel: 'changed' | 'open' | 'settings' | 'sidebar' | 'tab', listener: (value: any) => void): () => void
     }
   }
 }

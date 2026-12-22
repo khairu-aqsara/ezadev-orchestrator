@@ -8,7 +8,7 @@ import { Chat } from './Chat.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { Mark } from './visuals.tsx'
 
-export type Panel = { type: 'task'; id: number } | { type: 'document'; kind: DocumentKind } | null
+export type Panel = { type: 'task'; id: number } | { type: 'document'; kind: DocumentKind } | { type: 'changes' } | null
 
 const positions = (s: Snapshot): string => s.tasks.map((t) => `${t.id}${t.status}`).join()
 
@@ -56,6 +56,7 @@ export function App() {
     load()
     return window.bridge.on('settings', load)
   }, [])
+  useEffect(() => window.bridge.on('open', setSelected), [])
   useEffect(() => window.bridge.on('sidebar', () => setSidebar((s) => !s)), [])
   useEffect(() => localStorage.setItem('sidebar', sidebar ? 'shown' : 'hidden'), [sidebar])
   useEffect(() => {

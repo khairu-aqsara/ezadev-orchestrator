@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Activity, Ban, ChevronRight, CircleCheck, CircleX, ClipboardList, Info, LoaderCircle, type LucideIcon, MessageCircleQuestion, MessageSquare,
+  Activity, Ban, ChevronRight, CircleCheck, CircleX, ClipboardList, FileDiff, Info, LoaderCircle, type LucideIcon, MessageCircleQuestion, MessageSquare,
   PackageCheck, Reply, ThumbsUp, Undo2, X
 } from 'lucide-react'
 import type { Agent, DocumentKind, Role, Run, RunItem, Snapshot, TaskDetail, TaskEvent } from '../../shared/types.ts'
 import { api } from './api.ts'
+import { Changes } from './Changes.tsx'
 import { Track } from './BoardPane.tsx'
 import { DOCUMENTS } from './Chat.tsx'
 import { Markdown } from './Markdown.tsx'
@@ -45,9 +46,15 @@ export function DocumentPanel({ conversationId, kind, onClose }: { conversationI
   return <Shell icon={DOCUMENTS[kind].icon} title={DOCUMENTS[kind].name} onClose={onClose}><Markdown text={text} /></Shell>
 }
 
-export function TaskPanel({ taskId, snapshot, roles, agents, onClose }: { taskId: number; snapshot: Snapshot; roles: Role[]; agents: Agent[]; onClose(): void }) {
+type Attempt = (action: () => Promise<unknown>) => Promise<void>
+
+export function ChangesPanel({ snapshot, attempt, onClose }: { snapshot: Snapshot; attempt: Attempt; onClose(): void }) {
+  return <Shell icon={FileDiff} title="Changes" onClose={onClose}><Changes snapshot={snapshot} attempt={attempt} /></Shell>
+}
+
+export function TaskPanel({ taskId, snapshot, roles, agents, attempt, onClose }: { taskId: number; snapshot: Snapshot; roles: Role[]; agents: Agent[]; attempt: Attempt; onClose(): void }) {
   const [detail, setDetail] = useState<TaskDetail | null>(null)
-  const [tab, setTab] = useState<'activity' | 'task'>('activity')
+  const [tab, setTab] = useState<'activity' | 'changes' | 'task'>('activity')
   // The snapshot changes whenever an agent does something.
   useEffect(() => void api.taskDetail(taskId).then(setDetail), [taskId, snapshot])
   if (!detail) return null
@@ -57,12 +64,13 @@ export function TaskPanel({ taskId, snapshot, roles, agents, onClose }: { taskId
       <Track task={task} roles={roles} running={runs.at(-1)?.status === 'running'} named />
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'activity'} onClick={() => setTab('activity')}><Activity size={14} />Activity</button>
+        <button role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}><FileDiff size={14} />Changes</button>
         <button role="tab" aria-selected={tab === 'task'} onClick={() => setTab('task')}><ClipboardList size={14} />Task and history</button>
       </div>
       {tab === 'activity' ? (
         runs.length ? runs.toReversed().map((r, i) => <RunView key={r.id} run={r} roles={roles} agents={agents} open={i === 0} />)
           : <p className="muted">Nobody has worked on this task yet.</p>
-      ) : (
+      ) : tab === 'changes' ? <Changes snapshot={snapshot} task={task} attempt={attempt} /> : (
         <>
           <Markdown text={task.description} />
           <h3>Acceptance criteria</h3>

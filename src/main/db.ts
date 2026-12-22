@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS run_items (
   id INTEGER PRIMARY KEY, runId INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, key TEXT, text TEXT NOT NULL, status TEXT, createdAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS run_changes (
+  runId INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, base TEXT NOT NULL, head TEXT, end TEXT,
+  paths TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS roles (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, agentId TEXT NOT NULL,
   model TEXT NOT NULL, effort TEXT NOT NULL, instructions TEXT NOT NULL, builtin INTEGER NOT NULL);
@@ -55,6 +58,20 @@ const ADDED_TASK_COLUMNS = {
 const DEFAULT_SETTINGS: Settings = {
   uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3
 }
+
+/** Git trees of the project before and after a run. No end means that the run goes on or was cut off. */
+export interface RunChanges {
+  runId: number
+  conversationId: number
+  taskId: number | null
+  base: string
+  head: string | null
+  end: string | null
+  paths: string[]
+}
+
+const CHANGES = 'SELECT c.*, r.conversationId, r.taskId FROM run_changes c JOIN runs r ON r.id = c.runId'
+const toChanges = (r: Row): RunChanges => ({ ...r, paths: JSON.parse(r.paths) }) as RunChanges
 
 const toTask = (r: Row): Task =>
   ({
@@ -262,6 +279,37 @@ export class Store {
 
   updateRunItem(id: number, text: string, status: string | null): void {
     this.run('UPDATE run_items SET text = ?, status = ? WHERE id = ?', text, status, id)
+  }
+
+  // Changes
+
+  beginChanges(runId: number, base: string, head: string | null): void {
+    this.run('INSERT INTO run_changes (runId, base, head) VALUES (?, ?, ?)', runId, base, head)
+  }
+
+  endChanges(runId: number, end: string, paths: string[]): void {
+    this.run('UPDATE run_changes SET end = ?, paths = ? WHERE runId = ?', end, JSON.stringify(paths), runId)
+  }
+
+  changes(conversationId: number): RunChanges[] {
+    return this.all<Row>(`${CHANGES} WHERE r.conversationId = ? ORDER BY c.runId`, conversationId).map(toChanges)
+  }
+
+  openChanges(): RunChanges[] {
+    return this.all<Row>(`${CHANGES} WHERE c.end IS NULL ORDER BY c.runId`).map(toChanges)
+  }
+
+  /** Files of the task of a run, and files of other tasks that ran in the same project at the same moment. */
+  filesAround(runId: number): { own: string[]; others: string[] } {
+    const files = (rows: { files: string }[]): string[] => rows.flatMap((r) => JSON.parse(r.files) as string[])
+    return {
+      own: files(this.all('SELECT t.files FROM tasks t JOIN runs r ON r.taskId = t.id WHERE r.id = ?', runId)),
+      others: files(this.all(
+        `SELECT DISTINCT t.id, t.files FROM runs me JOIN conversations mc ON mc.id = me.conversationId
+         JOIN conversations c ON c.projectId = mc.projectId JOIN runs r ON r.conversationId = c.id JOIN tasks t ON t.id = r.taskId
+         WHERE me.id = ? AND t.id IS NOT me.taskId AND (r.endedAt IS NULL OR r.endedAt > me.startedAt)
+           AND (me.endedAt IS NULL OR r.startedAt < me.endedAt)`, runId))
+    }
   }
 
   /** Work that a crash or a quit cut off. The user resumes it from the board. */

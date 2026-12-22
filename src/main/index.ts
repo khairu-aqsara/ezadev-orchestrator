@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
 import type { Api, Approval, SettingsTab } from '../shared/types.ts'
 import { LocalAgents, loginShellEnv } from './agents.ts'
 import { Board } from './board.ts'
+import { Changes } from './changes.ts'
 import { Store } from './db.ts'
-import { Engine } from './engine.ts'
+import { type Attention, Engine } from './engine.ts'
 import { installedFonts } from './fonts.ts'
 import { BoardServer } from './mcp.ts'
 import { decide } from './policy.ts'
@@ -37,11 +38,11 @@ function openWindow(size: Electron.BrowserWindowConstructorOptions, hash = ''): 
   return window
 }
 
-function createWindow(): void {
+function createWindow(conversationId?: number): void {
   const { workAreaSize } = screen.getPrimaryDisplay()
   window = openWindow({
     width: Math.min(1680, workAreaSize.width - 60), height: Math.min(1050, workAreaSize.height - 40), minWidth: 1040, minHeight: 600
-  })
+  }, conversationId === undefined ? '' : String(conversationId))
   window.on('closed', () => (window = null))
 }
 
@@ -53,6 +54,27 @@ function openSettings(tab: SettingsTab): void {
   }
   settingsWindow = openWindow({ width: 1040, height: 740, minWidth: 700, minHeight: 480, title: 'Settings' }, tab)
   settingsWindow.on('closed', () => (settingsWindow = null))
+}
+
+/** The conversation that the main window shows. */
+let viewed: number | null = null
+/** Keeps a notification alive until the user reacts, or a click on it does nothing. */
+const notifications = new Set<Notification>()
+
+function notify(conversationId: number, conversation: string, { title, body }: Attention): void {
+  if (window?.isFocused() && viewed === conversationId) return
+  const plain = body.replace(/[*`#|>]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 180)
+  const notification = new Notification({ title, subtitle: conversation, body: plain })
+  notifications.add(notification)
+  notification.on('click', () => {
+    if (window) {
+      window.show()
+      window.webContents.send('open', conversationId)
+    } else createWindow(conversationId)
+  })
+  notification.on('close', () => notifications.delete(notification))
+  notification.on('failed', (_event, error) => console.error('Notification failed:', error))
+  notification.show()
 }
 
 function setMenu(): void {
@@ -94,8 +116,11 @@ async function start(): Promise<void> {
     engine?.tick()
   })
   await boardServer.listen()
+  const env = await loginShellEnv()
+  const changes = new Changes(join(data, 'snapshots'), store, env)
+  void changes.recover()
   const agents = new LocalAgents({
-    env: await loginShellEnv(), boardServer, probeDir: join(data, 'probe'),
+    env, boardServer, probeDir: join(data, 'probe'),
     adapterPath: join(app.getAppPath(), 'node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js')
   })
   if (store.roles().length === 0)
@@ -103,8 +128,9 @@ async function start(): Promise<void> {
       store.saveRole({ ...role, agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true })
 
   const approvals = new Map<string, Approval & { answer(allow: boolean): void }>()
-  engine = new Engine(store, board, agents, {
+  engine = new Engine(store, board, agents, changes, {
     changed,
+    attention: (id, attention) => notify(id, store.conversation(id)?.title ?? '', attention),
     permission(role, actor, cwd, call) {
       const decision = decide(call, actor.kind, cwd)
       if (decision !== 'ask') return Promise.resolve(decision === 'allow')
@@ -116,6 +142,9 @@ async function start(): Promise<void> {
           detail: typeof input.command === 'string' ? input.command : JSON.stringify(input, null, 2).slice(0, 3000), answer
         })
         changed(actor.conversationId)
+        notify(actor.conversationId, store.conversation(actor.conversationId)?.title ?? '', {
+          title: `${role.name} needs your permission`, body: typeof input.command === 'string' ? input.command : call.title ?? 'Tool'
+        })
       })
     }
   })
@@ -141,6 +170,7 @@ async function start(): Promise<void> {
       const project = store.projects().find((p) => p.id === id)
       for (const c of project?.conversations ?? []) await api.removeConversation(c.id)
       store.removeProject(id)
+      changes.removeProject(id)
     },
     createConversation: async (projectId) => store.createConversation(projectId),
     async removeConversation(id) {
@@ -151,6 +181,7 @@ async function start(): Promise<void> {
     async snapshot(id) {
       const conversation = store.conversation(id)
       if (!conversation) throw new Error('This conversation does not exist.')
+      viewed = id
       return {
         conversation, messages: store.messages(id), tasks: store.tasks(id), activeRuns: store.activeRuns(id),
         approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, ...a }) => a),
@@ -208,6 +239,14 @@ async function start(): Promise<void> {
       store.removeRole(id)
       settingsChanged()
     },
+    changes: (id, taskId) => changes.list(id, taskId),
+    async commit(id, paths, message) {
+      const hash = await changes.commit(id, paths, message)
+      store.addMessage(id, 'system', `You committed ${paths.length} ${paths.length === 1 ? 'file' : 'files'} as ${hash}.`)
+      changed(id)
+      return hash
+    },
+    sendBack: async (id, comments) => engineRef.sendBack(id, comments),
     settings: async () => store.settings(),
     fonts: installedFonts,
     async saveSettings(settings) {
