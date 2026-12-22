@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dist": "electron-vite build && electron-builder --mac --dir",
+    "app:install": "bash scripts/install-app.sh",
     "smoke": "node scripts/agent-smoke.ts"
   },
   "dependencies": {

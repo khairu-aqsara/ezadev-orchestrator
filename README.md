@@ -8,6 +8,7 @@ pnpm dev         # development
 pnpm test        # board, engine, and permission rules, with a scripted agent
 pnpm typecheck
 pnpm dist        # dist/mac-arm64/Ezadev Orchestrator.app
+pnpm app:install # build, then install or update the copy in /Applications
 pnpm smoke <empty folder> [claude|opencode|cmd]   # real agents, sends one short prompt each
 ```
 
