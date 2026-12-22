@@ -1,0 +1,444 @@
+import { isCovered, isStarted, overlaps } from '../shared/scope.ts'
+import type { SessionUpdate, ToolCallInfo } from './acp.ts'
+import type { Actor, Board } from './board.ts'
+import type { Store } from './db.ts'
+import { editedProjectFiles } from './policy.ts'
+import type { Role, Run, Task } from '../shared/types.ts'
+
+export interface AgentHandle {
+  sessionId: string
+  /** False when the agent could not continue the old session and started an empty one. */
+  resumed: boolean
+  prompt(text: string): Promise<string>
+  cancel(): void
+  close(): void
+}
+
+export interface OpenOptions {
+  role: Role
+  actor: Actor
+  cwd: string
+  sessionId: string | null
+  onUpdate(update: SessionUpdate): void
+  onPermission(call: ToolCallInfo): Promise<boolean>
+}
+
+export interface AgentRunner {
+  label(agentId: string): string
+  open(options: OpenOptions): Promise<AgentHandle>
+}
+
+export interface EngineHooks {
+  changed(conversationId: number): void
+  permission(role: Role, actor: Actor, cwd: string, call: ToolCallInfo): Promise<boolean>
+}
+
+const MAX_NUDGES = 2
+const ORCHESTRATOR_IDLE_MS = 10 * 60_000
+const HISTORY_MESSAGES = 40
+
+interface ActiveTask {
+  projectId: number
+  conversationId: number
+  /** Files that the app refused because another task has them. */
+  refused: string[]
+  handle: AgentHandle | null
+  stopped: boolean
+}
+
+interface OrchestratorSession {
+  handle: AgentHandle | null
+  settings: string
+  busy: boolean
+  stopped: boolean
+  runId: number
+  messageId: number | null
+  text: string
+  idle?: NodeJS.Timeout
+}
+
+/** Turns the state of the board into agent runs. Each tick starts what is ready. */
+export class Engine {
+  private store: Store
+  private board: Board
+  private runner: AgentRunner
+  private hooks: EngineHooks
+  /** By task id. All members share the working tree, so tasks run together only on separate files. */
+  private activeTasks = new Map<number, ActiveTask>()
+  private orchestrators = new Map<number, OrchestratorSession>()
+  private closed = false
+
+  constructor(store: Store, board: Board, runner: AgentRunner, hooks: EngineHooks) {
+    this.store = store
+    this.board = board
+    this.runner = runner
+    this.hooks = hooks
+  }
+
+  tick(): void {
+    if (this.closed) return
+    const running = this.store.conversationsIn('running')
+    for (const projectId of new Set(running.map((c) => c.projectId))) {
+      const limit = this.store.settings().parallel
+      while ([...this.activeTasks.values()].filter((a) => a.projectId === projectId).length < limit) {
+        const task = this.nextTask(projectId)
+        if (!task) break
+        void this.runTask(projectId, task)
+      }
+    }
+    for (const { id } of running)
+      if (![...this.activeTasks.values()].some((a) => a.conversationId === id)) this.finishIfDone(id)
+    for (const id of this.store.inboxConversations()) {
+      if (this.orchestrators.get(id)?.busy) continue
+      const paused = this.store.conversation(id)!.phase === 'paused'
+      if (!paused || this.store.inbox(id).some((m) => m.source === 'user')) void this.runOrchestrator(id)
+    }
+  }
+
+  /** Tasks of a project that run or are allowed to run. */
+  private projectTasks(projectId: number): Task[] {
+    const ids = new Set(this.store.conversationsIn('running').filter((c) => c.projectId === projectId).map((c) => c.id))
+    // A paused request can still have an agent that is stopping.
+    for (const a of this.activeTasks.values()) if (a.projectId === projectId) ids.add(a.conversationId)
+    return [...ids].sort((a, b) => a - b).flatMap((id) => this.store.tasks(id))
+  }
+
+  private nextTask(projectId: number): Task | undefined {
+    const all = this.projectTasks(projectId)
+    const settled = new Set(all.filter((t) => t.status === 'done' || t.status === 'cancelled').map((t) => `${t.conversationId}:${t.seq}`))
+    const idle = all.filter((t) => !this.activeTasks.has(t.id) && this.store.conversation(t.conversationId)!.phase === 'running')
+    // Finish what is on the way before anything new starts.
+    const ready = [
+      ...idle.filter((t) => t.status === 'in_progress'),
+      ...idle.filter((t) => t.status === 'rejected'),
+      ...idle.filter((t) => t.status === 'in_review'),
+      ...idle.filter((t) => t.status === 'todo' && t.dependsOn.every((d) => settled.has(`${t.conversationId}:${d}`)))
+    ]
+    const alone = ready.find((t) => t.exclusive)
+    // Start nothing else, so that the project becomes quiet.
+    if (alone) return this.hasRoom(alone, all) ? alone : undefined
+    return ready.find((t) => this.hasRoom(t, all))
+  }
+
+  /**
+   * Whether a task can run next to the others. Started tasks that are not parked never share a file with each other,
+   * and a parked task gives way to them. That order prevents two tasks from waiting for each other.
+   */
+  private hasRoom(task: Task, all: Task[]): boolean {
+    return all.every((other) => {
+      if (other.id === task.id) return true
+      const known = task.files.length > 0 && other.files.length > 0
+      if (this.activeTasks.has(other.id)) return known && !task.exclusive && !other.exclusive && !overlaps(task.files, other.files)
+      return !isStarted(other) || other.parked || !known || !overlaps(task.files, other.files)
+    })
+  }
+
+  /** Reserves files that a worker edits outside its declared list. Returns false when another task has them. */
+  private claim(taskId: number, active: ActiveTask, call: ToolCallInfo, cwd: string): boolean {
+    const task = this.store.task(taskId)!
+    if (task.files.length === 0) return true
+    const extra = editedProjectFiles(call, cwd).filter((f) => !isCovered(f, task.files))
+    if (extra.length === 0) return true
+    const holder = this.projectTasks(active.projectId)
+      .find((t) => t.id !== taskId && (this.activeTasks.has(t.id) || (isStarted(t) && !t.parked)) && overlaps(t.files, extra))
+    if (holder) {
+      active.refused.push(...extra)
+      return false
+    }
+    this.store.updateTask(taskId, { files: [...task.files, ...extra] })
+    return true
+  }
+
+  private neighbours(taskId: number, projectId: number): string {
+    const others = this.projectTasks(projectId).filter((t) => t.id !== taskId && this.activeTasks.has(t.id))
+    if (!others.length) return ''
+    return `<running_now>\nOther members work in this folder at the same moment. The app refuses edits of their files.\n${
+      others.map((t) => `${t.title}: ${t.files.join(', ')}`).join('\n')}\n</running_now>`
+  }
+
+  private finishIfDone(conversationId: number): void {
+    const tasks = this.store.tasks(conversationId)
+    if (!tasks.every((t) => t.status === 'done' || t.status === 'cancelled')) return
+    this.store.updateConversation(conversationId, { phase: 'finished' })
+    this.store.pushInbox(conversationId, 'board',
+      'All tasks are finished. Check the result against the PRD. If something is missing, tell the user and create follow-up tasks. Otherwise close the request with a short summary.')
+    this.hooks.changed(conversationId)
+  }
+
+  private async runTask(projectId: number, task: Task): Promise<void> {
+    const review = task.status === 'in_review'
+    const role = this.store.role(review ? task.gates[task.gateIndex] : task.roleId)
+    if (!role) {
+      this.board.block(task, `The role "${review ? task.gates[task.gateIndex] : task.roleId}" no longer exists.`)
+      this.hooks.changed(task.conversationId)
+      return this.tick()
+    }
+    const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false }
+    this.activeTasks.set(task.id, active)
+    this.store.updateTask(task.id, { parked: false, ...(!review && { status: 'in_progress' as const }) })
+    const runId = this.store.startRun({
+      conversationId: task.conversationId, taskId: task.id, roleId: role.id,
+      agentLabel: this.runner.label(role.agentId), model: role.model, purpose: review ? 'review' : 'work'
+    })
+    this.hooks.changed(task.conversationId)
+
+    let status: Run['status'] = 'finished'
+    let error: string | null = null
+    try {
+      await this.work(task, role, review, active, runId)
+    } catch (e) {
+      status = 'failed'
+      error = (e as Error).message
+    }
+    active.handle?.close()
+    if (active.stopped) status = 'cancelled'
+    this.store.endRun(runId, status, status === 'failed' ? error : null)
+    if (status === 'failed') this.board.block(this.store.task(task.id)!, `${role.name} (${this.runner.label(role.agentId)}) stopped with an error: ${error}`)
+    this.recorders.delete(runId)
+    this.activeTasks.delete(task.id)
+    this.hooks.changed(task.conversationId)
+    this.tick()
+  }
+
+  private async work(task: Task, role: Role, review: boolean, active: ActiveTask, runId: number): Promise<void> {
+    const cwd = this.store.projectOf(task.conversationId).path
+    const actor: Actor = { conversationId: task.conversationId, roleId: role.id, kind: review ? 'gate' : 'worker', taskId: task.id }
+    // A gate starts empty each time, so that it judges the files and not its memory.
+    const oldSession = !review && task.sessionAgent === role.agentId ? task.sessionId : null
+    const handle = await this.runner.open({
+      // A tester who is the assignee may write files. The same role as a gate may not.
+      role: { ...role, kind: actor.kind }, actor, cwd, sessionId: oldSession,
+      onUpdate: this.recorder(runId, task.conversationId),
+      onPermission: async (call) => (review || this.claim(task.id, active, call, cwd)) && this.hooks.permission(role, actor, cwd, call)
+    })
+    active.handle = handle
+    if (active.stopped) return
+    if (!review) this.store.updateTask(task.id, { sessionId: handle.sessionId, sessionAgent: role.agentId })
+
+    const note = task.pendingNote
+    let prompt: string
+    if (handle.resumed) prompt = note ?? 'Your work was interrupted. Check the state of the files, finish the task, and call submit_work.'
+    else {
+      const goal = review ? `Judge the work on T${task.seq}.` : `Do T${task.seq}.`
+      prompt = [this.board.brief(this.store.task(task.id)!), note, goal].filter(Boolean).join('\n\n')
+    }
+    prompt = [this.neighbours(task.id, active.projectId), prompt].filter(Boolean).join('\n\n')
+    const waiting = review ? 'in_review' : 'in_progress'
+    const closing = review ? 'approve_task or reject_task' : 'submit_work'
+    for (let nudges = 0; ; nudges++) {
+      await handle.prompt(prompt)
+      if (active.stopped) return
+      const after = this.store.task(task.id)!
+      const moved = after.status !== waiting || after.gateIndex !== task.gateIndex || after.exclusive !== task.exclusive
+      if (moved) return
+      if (active.refused.length) {
+        const files = [...new Set(active.refused)]
+        this.store.addEvent(task.id, 'system', 'system', `Waits until ${files.join(', ')} is free. Another task has it.`)
+        this.store.updateTask(task.id, {
+          parked: true, files: [...after.files, ...files],
+          pendingNote: [note, `Your edit of ${files.join(', ')} was refused because another task had it. It is free now. Read it again, because it can have changed. Then finish the task and call submit_work.`].filter(Boolean).join('\n\n')
+        })
+        return
+      }
+      if (nudges === MAX_NUDGES) {
+        this.board.block(after, `${role.name} ended ${nudges + 1} turns without calling ${closing}.`)
+        return
+      }
+      prompt = `The board has not received a call from you, so T${task.seq} is still open. If an action was denied, continue without it. Finish the work, then call ${closing} on the ezadev_board server. If you cannot continue, call ask_orchestrator.`
+    }
+  }
+
+  private async runOrchestrator(conversationId: number): Promise<void> {
+    const role = this.store.role('orchestrator')!
+    const conversation = this.store.conversation(conversationId)!
+    const cwd = this.store.projectOf(conversationId).path
+    const inbox = this.store.inbox(conversationId)
+    const settings = JSON.stringify([role.agentId, role.model, role.effort, role.instructions])
+    const session: OrchestratorSession = this.orchestrators.get(conversationId) ??
+      { handle: null, settings, busy: false, stopped: false, runId: 0, messageId: null, text: '' }
+    this.orchestrators.set(conversationId, session)
+    clearTimeout(session.idle)
+    session.busy = true
+    session.stopped = false
+    session.messageId = null
+    if (session.settings !== settings) {
+      session.handle?.close()
+      session.handle = null
+      session.settings = settings
+    }
+    const lastId = inbox.at(-1)!.id
+    this.board.beginOrchestratorTurn(conversationId, inbox.some((m) => m.source === 'user'))
+    session.runId = this.store.startRun({
+      conversationId, taskId: null, roleId: role.id, agentLabel: this.runner.label(role.agentId), model: role.model, purpose: 'plan'
+    })
+    this.hooks.changed(conversationId)
+
+    try {
+      const news = inbox.map((m) => (m.source === 'user' ? m.text : `<board_event>\n${m.text}\n</board_event>`)).join('\n\n')
+      let prompt = news
+      if (!session.handle) {
+        const actor: Actor = { conversationId, roleId: role.id, kind: 'orchestrator', taskId: null }
+        session.handle = await this.runner.open({
+          role, actor, cwd, sessionId: conversation.sessionAgent === role.agentId ? conversation.sessionId : null,
+          onUpdate: (u) => this.orchestratorUpdate(conversationId, session, u),
+          onPermission: (call) => this.hooks.permission(role, actor, cwd, call)
+        })
+        this.store.updateConversation(conversationId, { sessionId: session.handle.sessionId, sessionAgent: role.agentId })
+        if (!session.handle.resumed) prompt = this.introduction(conversationId, inbox) + news
+      }
+      if (!session.stopped) await session.handle.prompt(prompt)
+      this.store.clearInbox(conversationId, lastId)
+      this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'finished')
+    } catch (e) {
+      session.handle?.close()
+      session.handle = null
+      // The message stays in the chat. Dropping it here prevents an endless retry.
+      this.store.clearInbox(conversationId, lastId)
+      this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'failed', (e as Error).message)
+      if (!session.stopped)
+        this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${(e as Error).message}\nSend another message to continue.`)
+    }
+    this.recorders.delete(session.runId)
+    session.busy = false
+    session.idle = setTimeout(() => {
+      session.handle?.close()
+      session.handle = null
+    }, ORCHESTRATOR_IDLE_MS)
+    session.idle.unref()
+    this.hooks.changed(conversationId)
+    this.tick()
+  }
+
+  /** Context for an orchestrator session that knows nothing: a new request, or a switch to another agent. */
+  private introduction(conversationId: number, inbox: { text: string }[]): string {
+    const team = this.store.roles().filter((r) => r.kind !== 'orchestrator').map((r) => `${r.id} (${r.kind}): ${r.name}`).join('\n')
+    const pending = new Set(inbox.map((m) => m.text))
+    const history = this.store.messages(conversationId).filter((m) => m.text && !pending.has(m.text)).slice(-HISTORY_MESSAGES)
+    const parts = [`<team>\n${team}\n</team>`]
+    const docs = this.board.documents(conversationId)
+    if (docs.length) parts.push(`<documents>\n${docs.map((d) => `${d.kind}: ${d.path}`).join('\n')}\n</documents>`)
+    if (this.store.tasks(conversationId).length) parts.push(`<board>\n${this.board.overview(conversationId)}\n</board>`)
+    if (history.length) parts.push(`<earlier_chat>\n${history.map((m) => `${m.author}: ${m.text}`).join('\n\n')}\n</earlier_chat>`)
+    return parts.join('\n\n') + '\n\n'
+  }
+
+  private orchestratorUpdate(conversationId: number, session: OrchestratorSession, update: SessionUpdate): void {
+    this.recorder(session.runId, conversationId)(update)
+    if (update.sessionUpdate === 'tool_call') {
+      session.messageId = null // Text after a tool call becomes a new message.
+    } else if (update.sessionUpdate === 'agent_message_chunk' && update.content?.text) {
+      if (session.messageId === null) {
+        if (!update.content.text.trim()) return
+        session.messageId = this.store.addMessage(conversationId, 'orchestrator', '')
+        session.text = ''
+      }
+      session.text += update.content.text
+      this.store.setMessageText(session.messageId, session.text)
+    }
+  }
+
+  private recorders = new Map<number, (u: SessionUpdate) => void>()
+
+  /** Stores what an agent does, so that the user can follow it. */
+  private recorder(runId: number, conversationId: number): (update: SessionUpdate) => void {
+    const existing = this.recorders.get(runId)
+    if (existing) return existing
+    let open: { id: number; kind: 'text' | 'thought'; text: string } | null = null
+    const calls = new Map<string, { id: number; title: string; status: string | null }>()
+    const record = (update: SessionUpdate): void => {
+      if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
+        const text = update.content?.text
+        if (!text) return
+        const kind = update.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought'
+        if (open?.kind === kind) {
+          open.text += text
+          this.store.updateRunItem(open.id, open.text, null)
+        } else if (text.trim()) open = { id: this.store.addRunItem(runId, kind, text, null, null), kind, text }
+      } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+        open = null
+        const call = update as unknown as ToolCallInfo
+        const known = calls.get(call.toolCallId)
+        const title = this.toolTitle(call) ?? known?.title ?? 'Tool'
+        const status = call.status ?? known?.status ?? 'pending'
+        if (known) this.store.updateRunItem(known.id, title, status)
+        const id = known?.id ?? this.store.addRunItem(runId, 'tool', title, call.toolCallId, status)
+        calls.set(call.toolCallId, { id, title, status })
+      } else return
+      this.hooks.changed(conversationId)
+    }
+    this.recorders.set(runId, record)
+    return record
+  }
+
+  private toolTitle(call: ToolCallInfo): string | undefined {
+    const command = (call.rawInput as { command?: unknown } | undefined)?.command
+    return typeof command === 'string' && command ? command : call.title || undefined
+  }
+
+  // User actions
+
+  userMessage(conversationId: number, text: string): void {
+    const { title } = this.store.conversation(conversationId)!
+    if (!title) this.store.updateConversation(conversationId, { title: text.replace(/\s+/g, ' ').trim().slice(0, 60) })
+    this.store.addMessage(conversationId, 'user', text)
+    this.store.pushInbox(conversationId, 'user', text)
+    this.hooks.changed(conversationId)
+    this.tick()
+  }
+
+  stopOrchestrator(conversationId: number): void {
+    const session = this.orchestrators.get(conversationId)
+    if (!session?.busy) return
+    session.stopped = true
+    session.handle?.cancel()
+  }
+
+  startWork(conversationId: number): void {
+    this.board.startWork(conversationId)
+    this.hooks.changed(conversationId)
+    this.tick()
+  }
+
+  pauseWork(conversationId: number): void {
+    this.store.updateConversation(conversationId, { phase: 'paused' })
+    this.stopTasks((t) => t.conversationId === conversationId)
+    this.hooks.changed(conversationId)
+  }
+
+  private stopTasks(match: (t: ActiveTask) => boolean): void {
+    for (const active of this.activeTasks.values()) {
+      if (!match(active)) continue
+      active.stopped = true
+      active.handle?.cancel()
+      // Some agents ignore a cancel while a command runs.
+      setTimeout(() => active.handle?.close(), 5000).unref()
+    }
+  }
+
+  /** Stops all agents of a conversation before its data is removed. */
+  async release(conversationId: number): Promise<void> {
+    this.pauseWork(conversationId)
+    this.stopOrchestrator(conversationId)
+    const session = this.orchestrators.get(conversationId)
+    session?.handle?.close()
+    for (let i = 0; i < 100; i++) {
+      const busy = session?.busy || [...this.activeTasks.values()].some((t) => t.conversationId === conversationId)
+      if (!busy) break
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    clearTimeout(session?.idle)
+    this.orchestrators.delete(conversationId)
+  }
+
+  shutdown(): void {
+    this.closed = true
+    for (const active of this.activeTasks.values()) {
+      active.stopped = true
+      active.handle?.close()
+    }
+    for (const session of this.orchestrators.values()) {
+      session.stopped = true
+      session.handle?.close()
+    }
+  }
+}

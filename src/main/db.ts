@@ -1,0 +1,312 @@
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import type {
+  Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Task, TaskEvent
+} from '../shared/types.ts'
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS projects (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS conversations (
+  id INTEGER PRIMARY KEY, projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, phase TEXT NOT NULL DEFAULT 'planning', docsDir TEXT,
+  sessionId TEXT, sessionAgent TEXT, createdAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY, conversationId INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  author TEXT NOT NULL, text TEXT NOT NULL, createdAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS inbox (
+  id INTEGER PRIMARY KEY, conversationId INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  source TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY, conversationId INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, roleId TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'todo', criteria TEXT NOT NULL, gates TEXT NOT NULL,
+  gateIndex INTEGER NOT NULL DEFAULT 0, dependsOn TEXT NOT NULL, rejections INTEGER NOT NULL DEFAULT 0,
+  sessionId TEXT, sessionAgent TEXT, pendingNote TEXT, updatedAt TEXT NOT NULL,
+  UNIQUE (conversationId, seq));
+CREATE TABLE IF NOT EXISTS task_events (
+  id INTEGER PRIMARY KEY, taskId INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  actor TEXT NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, createdAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY, conversationId INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  taskId INTEGER REFERENCES tasks(id) ON DELETE CASCADE, roleId TEXT NOT NULL, agentLabel TEXT NOT NULL,
+  model TEXT NOT NULL, purpose TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'running', error TEXT,
+  startedAt TEXT NOT NULL, endedAt TEXT);
+CREATE TABLE IF NOT EXISTS run_items (
+  id INTEGER PRIMARY KEY, runId INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, key TEXT, text TEXT NOT NULL, status TEXT, createdAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS roles (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, agentId TEXT NOT NULL,
+  model TEXT NOT NULL, effort TEXT NOT NULL, instructions TEXT NOT NULL, builtin INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_conversation ON messages (conversationId);
+CREATE INDEX IF NOT EXISTS runs_conversation ON runs (conversationId, status);
+CREATE INDEX IF NOT EXISTS runs_task ON runs (taskId);
+CREATE INDEX IF NOT EXISTS run_items_run ON run_items (runId);
+CREATE INDEX IF NOT EXISTS task_events_task ON task_events (taskId);
+`
+
+type Row = Record<string, any>
+const now = (): string => new Date().toISOString()
+const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files'])
+/** Columns that came after the first version. */
+const ADDED_TASK_COLUMNS = {
+  files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0'
+}
+const DEFAULT_SETTINGS: Settings = {
+  uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3
+}
+
+const toTask = (r: Row): Task =>
+  ({
+    ...r, criteria: JSON.parse(r.criteria), gates: JSON.parse(r.gates), dependsOn: JSON.parse(r.dependsOn), files: JSON.parse(r.files),
+    parked: !!r.parked, exclusive: !!r.exclusive
+  }) as Task
+
+export class Store {
+  private db: DatabaseSync
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path)
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+    this.db.exec(SCHEMA)
+    const present = new Set(this.all<{ name: string }>('PRAGMA table_info(tasks)').map((c) => c.name))
+    for (const [name, type] of Object.entries(ADDED_TASK_COLUMNS))
+      if (!present.has(name)) this.db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+
+  private all<T>(sql: string, ...args: SQLInputValue[]): T[] {
+    return this.db.prepare(sql).all(...args) as T[]
+  }
+
+  private get<T>(sql: string, ...args: SQLInputValue[]): T | undefined {
+    return this.db.prepare(sql).get(...args) as T | undefined
+  }
+
+  private run(sql: string, ...args: SQLInputValue[]): number {
+    return Number(this.db.prepare(sql).run(...args).lastInsertRowid)
+  }
+
+  private patch(table: string, id: number, fields: Row): void {
+    const keys = Object.keys(fields)
+    const values = keys.map((k) => (JSON_COLUMNS.has(k) ? JSON.stringify(fields[k]) : typeof fields[k] === 'boolean' ? Number(fields[k]) : fields[k]))
+    this.run(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...values, id)
+  }
+
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+  }
+
+  // Projects and conversations
+
+  projects(): Project[] {
+    const conversations = this.all<ConversationSummary>(
+      'SELECT id, projectId, title, phase, createdAt FROM conversations ORDER BY id DESC'
+    )
+    return this.all<Project>('SELECT * FROM projects ORDER BY name COLLATE NOCASE').map((p) => ({
+      ...p,
+      conversations: conversations.filter((c) => c.projectId === p.id)
+    }))
+  }
+
+  addProject(name: string, path: string): Project {
+    this.run('INSERT INTO projects (name, path) VALUES (?, ?) ON CONFLICT (path) DO NOTHING', name, path)
+    return this.projects().find((p) => p.path === path)!
+  }
+
+  removeProject(id: number): void {
+    this.run('DELETE FROM projects WHERE id = ?', id)
+  }
+
+  projectOf(conversationId: number): { id: number; name: string; path: string } {
+    return this.get('SELECT p.* FROM projects p JOIN conversations c ON c.projectId = p.id WHERE c.id = ?', conversationId)!
+  }
+
+  createConversation(projectId: number): number {
+    return this.run('INSERT INTO conversations (projectId, title, createdAt) VALUES (?, ?, ?)', projectId, '', now())
+  }
+
+  removeConversation(id: number): void {
+    this.run('DELETE FROM conversations WHERE id = ?', id)
+  }
+
+  conversation(id: number): Conversation | undefined {
+    return this.get('SELECT * FROM conversations WHERE id = ?', id)
+  }
+
+  conversationsIn(phase: Phase): Conversation[] {
+    return this.all('SELECT * FROM conversations WHERE phase = ? ORDER BY id', phase)
+  }
+
+  updateConversation(id: number, fields: Partial<Omit<Conversation, 'id'>>): void {
+    this.patch('conversations', id, fields)
+  }
+
+  // Chat
+
+  messages(conversationId: number): Message[] {
+    return this.all('SELECT * FROM messages WHERE conversationId = ? ORDER BY id', conversationId)
+  }
+
+  addMessage(conversationId: number, author: Message['author'], text: string): number {
+    return this.run(
+      'INSERT INTO messages (conversationId, author, text, createdAt) VALUES (?, ?, ?, ?)', conversationId, author, text, now()
+    )
+  }
+
+  setMessageText(id: number, text: string): void {
+    this.run('UPDATE messages SET text = ? WHERE id = ?', text, id)
+  }
+
+  pushInbox(conversationId: number, source: 'user' | 'board', text: string): void {
+    this.run('INSERT INTO inbox (conversationId, source, text) VALUES (?, ?, ?)', conversationId, source, text)
+  }
+
+  inbox(conversationId: number): { id: number; source: 'user' | 'board'; text: string }[] {
+    return this.all('SELECT * FROM inbox WHERE conversationId = ? ORDER BY id', conversationId)
+  }
+
+  inboxConversations(): number[] {
+    return this.all<{ id: number }>('SELECT DISTINCT conversationId AS id FROM inbox').map((r) => r.id)
+  }
+
+  clearInbox(conversationId: number, upToId: number): void {
+    this.run('DELETE FROM inbox WHERE conversationId = ? AND id <= ?', conversationId, upToId)
+  }
+
+  // Tasks
+
+  tasks(conversationId: number): Task[] {
+    return this.all<Row>('SELECT * FROM tasks WHERE conversationId = ? ORDER BY seq', conversationId).map(toTask)
+  }
+
+  task(id: number): Task | undefined {
+    const row = this.get<Row>('SELECT * FROM tasks WHERE id = ?', id)
+    return row && toTask(row)
+  }
+
+  addTask(t: Pick<Task, 'conversationId' | 'title' | 'description' | 'roleId' | 'criteria' | 'gates' | 'dependsOn' | 'files'>): Task {
+    const { seq } = this.get<{ seq: number }>(
+      'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM tasks WHERE conversationId = ?', t.conversationId
+    )!
+    const id = this.run(
+      `INSERT INTO tasks (conversationId, seq, title, description, roleId, criteria, gates, dependsOn, files, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      t.conversationId, seq, t.title, t.description, t.roleId,
+      JSON.stringify(t.criteria), JSON.stringify(t.gates), JSON.stringify(t.dependsOn), JSON.stringify(t.files), now()
+    )
+    return this.task(id)!
+  }
+
+  updateTask(id: number, fields: Partial<Omit<Task, 'id'>>): void {
+    this.patch('tasks', id, { ...fields, updatedAt: now() })
+  }
+
+  events(taskId: number): TaskEvent[] {
+    return this.all('SELECT * FROM task_events WHERE taskId = ? ORDER BY id', taskId)
+  }
+
+  addEvent(taskId: number, actor: string, type: TaskEvent['type'], body: string): void {
+    this.run(
+      'INSERT INTO task_events (taskId, actor, type, body, createdAt) VALUES (?, ?, ?, ?, ?)', taskId, actor, type, body, now()
+    )
+  }
+
+  // Runs
+
+  startRun(r: Pick<Run, 'conversationId' | 'taskId' | 'roleId' | 'agentLabel' | 'model' | 'purpose'>): number {
+    return this.run(
+      `INSERT INTO runs (conversationId, taskId, roleId, agentLabel, model, purpose, startedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      r.conversationId, r.taskId, r.roleId, r.agentLabel, r.model, r.purpose, now()
+    )
+  }
+
+  endRun(id: number, status: Run['status'], error: string | null = null): void {
+    this.run('UPDATE runs SET status = ?, error = ?, endedAt = ? WHERE id = ?', status, error, now(), id)
+  }
+
+  activeRuns(conversationId: number): (Run & { latest: string | null })[] {
+    return this.all(
+      `SELECT r.*, (SELECT substr(text, -300) FROM run_items i WHERE i.runId = r.id ORDER BY i.id DESC LIMIT 1) AS latest
+       FROM runs r WHERE conversationId = ? AND status = 'running'`,
+      conversationId
+    )
+  }
+
+  taskRuns(taskId: number): Run[] {
+    return this.all('SELECT * FROM runs WHERE taskId = ? ORDER BY id', taskId)
+  }
+
+  runItems(runId: number): RunItem[] {
+    return this.all('SELECT * FROM run_items WHERE runId = ? ORDER BY id', runId)
+  }
+
+  addRunItem(runId: number, kind: RunItem['kind'], text: string, key: string | null, status: string | null): number {
+    return this.run(
+      'INSERT INTO run_items (runId, kind, key, text, status, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+      runId, kind, key, text, status, now()
+    )
+  }
+
+  updateRunItem(id: number, text: string, status: string | null): void {
+    this.run('UPDATE run_items SET text = ?, status = ? WHERE id = ?', text, status, id)
+  }
+
+  /** Work that a crash or a quit cut off. The user resumes it from the board. */
+  recoverInterrupted(): void {
+    this.run("UPDATE runs SET status = 'cancelled', endedAt = ? WHERE status = 'running'", now())
+    this.run("UPDATE conversations SET phase = 'paused' WHERE phase = 'running'")
+  }
+
+  // Team and cache
+
+  roles(): Role[] {
+    return this.all<Row>('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, builtin: !!r.builtin }) as Role)
+  }
+
+  role(id: string): Role | undefined {
+    return this.roles().find((r) => r.id === id)
+  }
+
+  saveRole(r: Role): void {
+    this.run(
+      `INSERT INTO roles (id, name, kind, agentId, model, effort, instructions, builtin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind, agentId = excluded.agentId,
+         model = excluded.model, effort = excluded.effort, instructions = excluded.instructions`,
+      r.id, r.name, r.kind, r.agentId, r.model, r.effort, r.instructions, r.builtin ? 1 : 0
+    )
+  }
+
+  removeRole(id: string): void {
+    this.run('DELETE FROM roles WHERE id = ? AND builtin = 0', id)
+  }
+
+  settings(): Settings {
+    return { ...DEFAULT_SETTINGS, ...this.cached<Partial<Settings>>('settings') }
+  }
+
+  saveSettings(settings: Settings): void {
+    this.setCached('settings', settings)
+  }
+
+  cached<T>(key: string): T | undefined {
+    const row = this.get<{ value: string }>('SELECT value FROM cache WHERE key = ?', key)
+    return row && JSON.parse(row.value)
+  }
+
+  setCached(key: string, value: unknown): void {
+    this.run('INSERT INTO cache (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value))
+  }
+}

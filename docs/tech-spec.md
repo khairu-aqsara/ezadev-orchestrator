@@ -1,0 +1,41 @@
+# Tech spec
+
+Electron, React, TypeScript, and the SQLite that is built into Electron's Node.
+
+```
+renderer (React) --IPC--> main process
+                            Engine      starts agent runs from the state of the board
+                            Board       tasks, status rules, documents
+                            BoardServer MCP over HTTP on 127.0.0.1, one secret URL per agent run
+                            LocalAgents one process per run, ACP over stdio
+                            Policy      allows, denies, or asks for each tool call
+```
+
+## Decisions
+| Decision | Reason |
+|---|---|
+| ACP for all agents. Claude Code uses the adapter `@agentclientprotocol/claude-agent-acp` with the installed `claude` | One protocol for all |
+| Only a real MCP call changes the board | In tests, a model claimed a tool call that it never made |
+| After a turn without a call, the app reminds the agent twice, then blocks the task | A silent agent must not look like a finished one |
+| The app returns a rejected task to the assignee and the orchestrator is not woken | It saves one model run per rejection |
+| The third rejection blocks the task and wakes the orchestrator | It stops endless loops |
+| The assignee resumes its session. A gate starts an empty one | The assignee keeps its context. The gate judges files, not memory |
+| Each task declares its files. Tasks of a project run together only when those do not overlap. A task without files runs alone | All members share one working tree |
+| An edit outside the declared files reserves the file, or is refused when another task has it. The refused task waits, then resumes | The plan can be wrong about files |
+| A gate can postpone its check until no other task runs (`retry_alone`) | Unfinished work of another task can break a build or a test |
+| Role text is appended to Claude's prompt. Other agents get it in the first message | The default system prompt stays in force |
+| Claude and Command Code run in mode `default`. OpenCode gets `ask` for edits and commands | A profile in mode `auto` pushed to a remote without a question |
+
+## Status rules
+```
+todo -> in_progress -> in_review -> done
+            ^              | reject
+            +-- rejected <-+     third rejection -> blocked
+in_progress or in_review -> needs_discussion -> back to the member who asked
+```
+
+## Permissions
+`src/main/policy.ts` decides. Workers edit inside the project. Gates edit nothing. The orchestrator edits Markdown in the project and in the journal vault. Commands that publish or destroy ask the user. This is a text match on the command and not a sandbox: a script that an agent writes can pass it, and a gate can still change files through the shell. File reservations have the same limit: they cover the edit tools, not shell commands.
+
+## Data
+`~/Library/Application Support/Ezadev Orchestrator/orchestrator.db`. PRD, tech spec, and decisions of a request go to `docs/orchestrator/<date>-<id>-<title>/` in the user's project.

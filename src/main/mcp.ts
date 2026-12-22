@@ -1,0 +1,65 @@
+import { randomBytes } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import type { Actor, Board } from './board.ts'
+import { BOARD_SERVER } from './policy.ts'
+
+/** Local MCP endpoint. Each agent gets its own secret URL, and that URL is its identity on the board. */
+export class BoardServer {
+  private http: Server
+  private actors = new Map<string, Actor>()
+  private board: Board
+  private onCall: (conversationId: number) => void
+
+  constructor(board: Board, onCall: (conversationId: number) => void) {
+    this.board = board
+    this.onCall = onCall
+    this.http = createServer(async (req, res) => {
+      const actor = this.actors.get(req.url?.slice(1) ?? '')
+      if (!actor) return void res.writeHead(404).end()
+      const server = this.serverFor(actor)
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+      res.on('close', () => void server.close())
+      try {
+        await server.connect(transport as Parameters<typeof server.connect>[0])
+        await transport.handleRequest(req, res)
+      } catch (e) {
+        console.error('MCP request failed', e)
+        if (!res.headersSent) res.writeHead(500).end()
+      }
+    })
+  }
+
+  listen(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.http.once('error', reject)
+      this.http.listen(0, '127.0.0.1', resolve)
+    })
+  }
+
+  register(actor: Actor): { url: string; release(): void } {
+    const token = randomBytes(24).toString('hex')
+    this.actors.set(token, actor)
+    const { port } = this.http.address() as AddressInfo
+    return { url: `http://127.0.0.1:${port}/${token}`, release: () => this.actors.delete(token) }
+  }
+
+  close(): void {
+    this.http.close()
+    this.http.closeAllConnections()
+  }
+
+  private serverFor(actor: Actor): McpServer {
+    const server = new McpServer({ name: BOARD_SERVER, version: '1.0.0' })
+    for (const tool of this.board.toolsFor(actor.kind)) {
+      server.registerTool(tool.name, { description: tool.description, inputSchema: tool.schema }, (args: unknown) => {
+        const { text, isError } = this.board.call(actor, tool.name, args)
+        this.onCall(actor.conversationId)
+        return { content: [{ type: 'text' as const, text }], isError }
+      })
+    }
+    return server
+  }
+}

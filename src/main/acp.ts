@@ -1,0 +1,225 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createInterface } from 'node:readline'
+
+export interface LaunchSpec {
+  command: string
+  args: string[]
+  env: Record<string, string | undefined>
+}
+
+export interface PermissionOption {
+  optionId: string
+  name: string
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
+}
+
+export interface ToolCallInfo {
+  toolCallId: string
+  title?: string
+  kind?: string
+  status?: string
+  rawInput?: unknown
+  locations?: { path: string }[]
+  content?: unknown[]
+}
+
+export interface SessionUpdate {
+  sessionUpdate: string
+  content?: { type: string; text?: string }
+  [key: string]: unknown
+}
+
+export interface ConfigOption {
+  id: string
+  name: string
+  category?: string
+  currentValue?: string
+  options?: { value?: string; name: string; options?: { value: string; name: string }[] }[]
+}
+
+export interface SessionInfo {
+  sessionId: string
+  configOptions?: ConfigOption[]
+  modes?: { currentModeId: string; availableModes: { id: string; name: string }[] }
+}
+
+export interface SessionParams {
+  cwd: string
+  mcpServers: { type: 'http'; name: string; url: string; headers: [] }[]
+  [key: string]: unknown
+}
+
+export interface AcpHandlers {
+  onUpdate(update: SessionUpdate): void
+  /** Returns true to allow the tool call once, false to reject it. */
+  onPermission(toolCall: ToolCallInfo): Promise<boolean>
+}
+
+interface RpcMessage {
+  id?: number | string
+  method?: string
+  params?: any
+  result?: any
+  error?: { code: number; message: string; data?: unknown }
+}
+
+const STARTUP_TIMEOUT_MS = 90_000
+
+/** One agent process that speaks ACP v1 (newline-delimited JSON-RPC) over stdio. */
+export class AcpConnection {
+  private child: ChildProcessWithoutNullStreams
+  private pending = new Map<number, { resolve(v: any): void; reject(e: Error): void }>()
+  private nextId = 1
+  private stderrTail = ''
+  private muted = false
+  private capabilities: any = {}
+  private exitError: Error | null = null
+  private handlers: AcpHandlers
+
+  constructor(spec: LaunchSpec, cwd: string, handlers: AcpHandlers) {
+    this.handlers = handlers
+    // A process group of its own, so close() also stops the servers the agent started.
+    this.child = spawn(spec.command, spec.args, { cwd, env: spec.env as NodeJS.ProcessEnv, detached: true })
+    this.child.stderr.on('data', (d) => (this.stderrTail = (this.stderrTail + d).slice(-2000)))
+    this.child.stdin.on('error', () => {})
+    this.child.on('error', (e) => this.fail(e))
+    this.child.on('exit', (code, signal) =>
+      this.fail(new Error(`Agent process stopped (${signal ?? code}). ${this.stderrTail.trim().slice(-600)}`))
+    )
+    createInterface({ input: this.child.stdout }).on('line', (line) => this.receive(line))
+  }
+
+  async initialize(): Promise<void> {
+    const res = await this.request(
+      'initialize',
+      {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: 'ezadev-orchestrator', version: '0.1.0' }
+      },
+      STARTUP_TIMEOUT_MS
+    )
+    this.capabilities = res.agentCapabilities ?? {}
+  }
+
+  newSession(params: SessionParams): Promise<SessionInfo> {
+    return this.request('session/new', params, STARTUP_TIMEOUT_MS)
+  }
+
+  async resumeSession(sessionId: string, params: SessionParams): Promise<SessionInfo> {
+    const method = this.capabilities.sessionCapabilities?.resume ? 'session/resume' : 'session/load'
+    // session/load replays the old transcript as updates. The app already has it.
+    this.muted = true
+    try {
+      const res = await this.request(method, { ...params, sessionId }, STARTUP_TIMEOUT_MS)
+      return { ...res, sessionId }
+    } finally {
+      this.muted = false
+    }
+  }
+
+  setConfigOption(sessionId: string, configId: string, value: string): Promise<{ configOptions?: ConfigOption[] }> {
+    return this.request('session/set_config_option', { sessionId, configId, value }, STARTUP_TIMEOUT_MS)
+  }
+
+  setMode(sessionId: string, modeId: string): Promise<void> {
+    return this.request('session/set_mode', { sessionId, modeId }, STARTUP_TIMEOUT_MS)
+  }
+
+  async prompt(sessionId: string, text: string): Promise<string> {
+    const res = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+    return res.stopReason
+  }
+
+  cancel(sessionId: string): void {
+    this.send({ method: 'session/cancel', params: { sessionId } })
+  }
+
+  async discardSession(sessionId: string): Promise<void> {
+    const caps = this.capabilities.sessionCapabilities ?? {}
+    if (caps.delete) await this.request('session/delete', { sessionId }, 5000).catch(() => {})
+    else if (caps.close) await this.request('session/close', { sessionId }, 5000).catch(() => {})
+  }
+
+  close(): void {
+    this.fail(new Error('The connection was closed.'))
+    this.signal('SIGTERM')
+    setTimeout(() => this.signal('SIGKILL'), 3000).unref()
+  }
+
+  private signal(sig: NodeJS.Signals): void {
+    if (!this.child.pid) return
+    try {
+      process.kill(-this.child.pid, sig)
+    } catch {
+      // The group is already gone.
+    }
+  }
+
+  private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
+    if (this.exitError) return Promise.reject(this.exitError)
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      const timer = timeoutMs
+        ? setTimeout(() => {
+            this.pending.delete(id)
+            reject(new Error(`${method} did not answer in ${timeoutMs / 1000}s. ${this.stderrTail.trim().slice(-400)}`))
+          }, timeoutMs)
+        : undefined
+      const done = <T>(fn: (v: T) => void) => (v: T) => {
+        clearTimeout(timer)
+        fn(v)
+      }
+      this.pending.set(id, { resolve: done(resolve), reject: done(reject) })
+      this.send({ id, method, params })
+    })
+  }
+
+  private send(msg: RpcMessage): void {
+    this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n')
+  }
+
+  private receive(line: string): void {
+    let msg: RpcMessage
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      return // Some agents print plain log lines on stdout.
+    }
+    if (msg.method === undefined) {
+      const waiter = this.pending.get(msg.id as number)
+      if (!waiter) return
+      this.pending.delete(msg.id as number)
+      if (msg.error) {
+        const detail = msg.error.data ? ` ${JSON.stringify(msg.error.data)}` : ''
+        waiter.reject(new Error(`${msg.error.message}${detail}`.slice(0, 1000)))
+      } else waiter.resolve(msg.result ?? {})
+      return
+    }
+    if (msg.method === 'session/update') {
+      if (!this.muted) this.handlers.onUpdate(msg.params.update)
+    } else if (msg.method === 'session/request_permission') {
+      void this.answerPermission(msg)
+    } else if (msg.id !== undefined) {
+      this.send({ id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } })
+    }
+  }
+
+  private async answerPermission(msg: RpcMessage): Promise<void> {
+    const options: PermissionOption[] = msg.params.options
+    const allow = await this.handlers.onPermission(msg.params.toolCall).catch(() => false)
+    const wanted = allow ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always']
+    const option = wanted.map((k) => options.find((o) => o.kind === k)).find(Boolean)
+    this.send({
+      id: msg.id,
+      result: { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
+    })
+  }
+
+  private fail(error: Error): void {
+    if (this.exitError) return
+    this.exitError = error
+    for (const waiter of this.pending.values()) waiter.reject(error)
+    this.pending.clear()
+  }
+}

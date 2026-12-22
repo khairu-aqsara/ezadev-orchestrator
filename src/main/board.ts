@@ -1,0 +1,432 @@
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { isStarted } from '../shared/scope.ts'
+import type { Conversation, DocumentKind, Role, Task } from '../shared/types.ts'
+import type { Store } from './db.ts'
+
+export interface Actor {
+  conversationId: number
+  roleId: string
+  kind: Role['kind']
+  /** The task that a worker or a gate is on. */
+  taskId: number | null
+}
+
+export interface BoardTool {
+  name: string
+  description: string
+  schema: z.ZodRawShape
+  kinds: Role['kind'][]
+  handle(actor: Actor, args: any): string
+}
+
+export const REJECTION_LIMIT = 3
+const FILES: Record<DocumentKind, string> = { prd: 'prd.md', tech_spec: 'tech-spec.md', decisions: 'decisions.md' }
+
+/** An error whose text goes back to the agent, so that it can correct the call. */
+class BoardError extends Error {}
+
+const label = (t: Task): string => `T${t.seq}`
+
+/** The rules of the board. Agents reach it through MCP tools, the user through the app. */
+export class Board {
+  private store: Store
+  /** Conversations whose first plan changed in the current orchestrator turn. The user has not seen it yet. */
+  private unseenPlans = new Set<number>()
+
+  constructor(store: Store) {
+    this.store = store
+  }
+
+  beginOrchestratorTurn(conversationId: number, hasUserMessage: boolean): void {
+    if (hasUserMessage) this.unseenPlans.delete(conversationId)
+  }
+
+  documentPath(conversationId: number, kind: DocumentKind): string | null {
+    const { docsDir } = this.store.conversation(conversationId)!
+    if (!docsDir) return null
+    const path = join(this.store.projectOf(conversationId).path, docsDir, FILES[kind])
+    return existsSync(path) ? path : null
+  }
+
+  documents(conversationId: number): { kind: DocumentKind; path: string }[] {
+    return (Object.keys(FILES) as DocumentKind[]).flatMap((kind) => {
+      const path = this.documentPath(conversationId, kind)
+      return path ? [{ kind, path }] : []
+    })
+  }
+
+  private writeDocument(conversation: Conversation, kind: DocumentKind, content: string, append = false): string {
+    let dir = conversation.docsDir
+    if (!dir) {
+      const slug = conversation.title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-|-$/g, '')
+      dir = join('docs', 'orchestrator', `${conversation.createdAt.slice(0, 10)}-${conversation.id}-${slug || 'request'}`)
+      this.store.updateConversation(conversation.id, { docsDir: dir })
+    }
+    const folder = join(this.store.projectOf(conversation.id).path, dir)
+    mkdirSync(folder, { recursive: true })
+    const path = join(folder, FILES[kind])
+    const before = append && existsSync(path) ? readFileSync(path, 'utf8') : ''
+    writeFileSync(path, before + content.trimEnd() + '\n')
+    return path
+  }
+
+  private find(actor: Actor, ref: string): Task {
+    const seq = Number(/^T?(\d+)$/i.exec(ref.trim())?.[1])
+    const task = this.store.tasks(actor.conversationId).find((t) => t.seq === seq)
+    if (!task) throw new BoardError(`There is no task ${ref}. Call get_board to see the task ids.`)
+    return task
+  }
+
+  private own(actor: Actor, status: Task['status']): Task {
+    const task = this.store.task(actor.taskId!)!
+    if (task.status !== status) throw new BoardError(`${label(task)} is "${task.status}" now, so this call is not possible. End your turn.`)
+    return task
+  }
+
+  private checkFiles(files: string[]): string[] {
+    for (const f of files)
+      if (f.startsWith('/') || f.startsWith('~') || f.split('/').includes('..')) throw new BoardError(`"${f}" must be a path relative to the project folder.`)
+    return files
+  }
+
+  private checkRoles(assignee: string, gates: string[]): void {
+    const roles = this.store.roles()
+    if (!roles.some((r) => r.id === assignee && r.kind !== 'orchestrator'))
+      throw new BoardError(`Unknown role "${assignee}". Available: ${roles.filter((r) => r.kind !== 'orchestrator').map((r) => r.id).join(', ')}.`)
+    for (const g of gates)
+      if (!roles.some((r) => r.id === g && r.kind === 'gate'))
+        throw new BoardError(`"${g}" cannot be a gate. Available gates: ${roles.filter((r) => r.kind === 'gate').map((r) => r.id).join(', ')}.`)
+  }
+
+  startWork(conversationId: number): void {
+    const open = this.store.tasks(conversationId).some((t) => t.status !== 'done' && t.status !== 'cancelled')
+    if (!open) throw new BoardError('The board has no open tasks.')
+    this.unseenPlans.delete(conversationId)
+    // During the pause another request may have taken the files, so started tasks have to line up again.
+    for (const t of this.store.tasks(conversationId)) if (isStarted(t)) this.store.updateTask(t.id, { parked: true })
+    this.store.updateConversation(conversationId, { phase: 'running' })
+  }
+
+  /** Whether a paused task waits for its gate or for its assignee. The last handover or rejection tells. */
+  private resumeStatus(task: Task): 'in_review' | 'in_progress' {
+    const last = this.store.events(task.id).findLast((e) => e.type === 'handover' || e.type === 'rejected')
+    return last?.type === 'handover' && task.gates.length ? 'in_review' : 'in_progress'
+  }
+
+  /** Records a rejection and decides who acts next. */
+  private reject(task: Task, actorName: string, reasons: string): string {
+    const rejections = task.rejections + 1
+    this.store.addEvent(task.id, actorName, 'rejected', reasons)
+    const stuck = rejections % REJECTION_LIMIT === 0
+    this.store.updateTask(task.id, {
+      status: stuck ? 'blocked' : 'rejected', rejections, gateIndex: 0, exclusive: false,
+      pendingNote: `${actorName} rejected your work on ${label(task)}. Fix these points, check the result, and call submit_work again:\n${reasons}`
+    })
+    if (stuck)
+      this.store.pushInbox(task.conversationId, 'board',
+        `${label(task)} "${task.title}" was rejected ${rejections} times, so the app stopped it. Latest reasons:\n${reasons}\nFind the cause. Then call unblock_task with guidance, or ask the user.`)
+    this.store.addMessage(task.conversationId, 'system',
+      stuck ? `${label(task)} was rejected ${rejections} times and is on hold. The orchestrator looks for the cause.`
+        : `${actorName} rejected ${label(task)}. It goes back to the assignee.`)
+    return stuck ? 'Recorded. The orchestrator takes over. End your turn.' : 'Recorded. The assignee gets your reasons. End your turn.'
+  }
+
+  /** Stops a task that its agent could not finish and tells the orchestrator. */
+  block(task: Task, reason: string): void {
+    this.store.addEvent(task.id, 'system', 'system', reason)
+    this.store.updateTask(task.id, { status: 'blocked' })
+    this.store.pushInbox(task.conversationId, 'board',
+      `${label(task)} "${task.title}" is blocked: ${reason}\nCall unblock_task to try again with guidance, change the task, or ask the user.`)
+    this.store.addMessage(task.conversationId, 'system', `${label(task)} is blocked: ${reason}`)
+  }
+
+  describe(task: Task, withThread: boolean): string {
+    const roles = this.store.roles()
+    const name = (id: string): string => roles.find((r) => r.id === id)?.name ?? id
+    const lines = [
+      `${label(task)}: ${task.title}`,
+      `status: ${task.status}, assignee: ${name(task.roleId)}, gates: ${task.gates.map(name).join(' then ') || 'none'}`,
+      `files: ${task.files.join(', ') || 'not declared'}`,
+      `depends on: ${task.dependsOn.map((n) => `T${n}`).join(', ') || 'nothing'}`,
+      '', task.description, '', 'Acceptance criteria:', ...task.criteria.map((c, i) => `${i + 1}. ${c}`)
+    ]
+    if (withThread) {
+      const events = this.store.events(task.id)
+      if (events.length) lines.push('', 'Thread:', ...events.map((e) => `[${e.type}] ${e.actor}: ${e.body}`))
+    }
+    return lines.join('\n')
+  }
+
+  overview(conversationId: number): string {
+    const tasks = this.store.tasks(conversationId)
+    if (!tasks.length) return 'The board is empty.'
+    return tasks.map((t) => `T${t.seq} [${t.status}] ${t.title} (${t.roleId}${t.files.length ? `, files: ${t.files.join(' ')}` : ''}${t.dependsOn.length ? `, after ${t.dependsOn.map((n) => `T${n}`).join(' ')}` : ''})`).join('\n')
+  }
+
+  /** Everything that a member with an empty memory needs for a task. */
+  brief(task: Task): string {
+    const docs = this.documents(task.conversationId)
+    const before = this.store.tasks(task.conversationId).filter((t) => task.dependsOn.includes(t.seq))
+    const handovers = before.map((t) => {
+      const last = this.store.events(t.id).findLast((e) => e.type === 'handover')
+      return `<handover task="${label(t)}" title="${t.title}">\n${last?.body ?? 'None.'}\n</handover>`
+    })
+    return [
+      `<documents>\n${docs.map((d) => `${d.kind}: ${d.path}`).join('\n') || 'None.'}\n</documents>`,
+      ...handovers,
+      `<board>\n${this.overview(task.conversationId)}\n</board>`,
+      `<task>\n${this.describe(task, true)}\n</task>`
+    ].join('\n\n')
+  }
+
+  call(actor: Actor, name: string, args: unknown): { text: string; isError: boolean } {
+    const tool = this.toolsFor(actor.kind).find((t) => t.name === name)
+    if (!tool) return { text: `Your role has no tool "${name}".`, isError: true }
+    try {
+      const input = z.object(tool.schema).parse(args)
+      return { text: this.store.transaction(() => tool.handle(actor, input)), isError: false }
+    } catch (e) {
+      if (e instanceof BoardError || e instanceof z.ZodError) return { text: e.message, isError: true }
+      throw e
+    }
+  }
+
+  toolsFor(kind: Role['kind']): BoardTool[] {
+    return this.tools.filter((t) => t.kinds.includes(kind))
+  }
+
+  private actorName(actor: Actor): string {
+    return this.store.role(actor.roleId)?.name ?? actor.roleId
+  }
+
+  private tools: BoardTool[] = [
+    {
+      name: 'get_board', kinds: ['orchestrator', 'worker', 'gate'], schema: {},
+      description: 'List all tasks of this request with status, assignee, and dependencies.',
+      handle: (a) => this.overview(a.conversationId)
+    },
+    {
+      name: 'read_task', kinds: ['orchestrator', 'worker', 'gate'],
+      description: 'Read one task with its full thread: handovers, reviews, questions, and comments. Use it to see what another member did.',
+      schema: { task: z.string().describe('Task id, for example T3') },
+      handle: (a, { task }) => this.describe(this.find(a, task), true)
+    },
+    {
+      name: 'add_comment', kinds: ['orchestrator', 'worker', 'gate'],
+      description: 'Leave a note on any task for the member who works on it. It does not change the status.',
+      schema: { task: z.string(), text: z.string().min(1) },
+      handle: (a, { task, text }) => {
+        this.store.addEvent(this.find(a, task).id, this.actorName(a), 'comment', text)
+        return 'Comment saved.'
+      }
+    },
+    {
+      name: 'save_document', kinds: ['orchestrator'],
+      description: 'Save the PRD or the tech spec as Markdown in the project. It replaces the previous version.',
+      schema: { kind: z.enum(['prd', 'tech_spec']), content: z.string().min(1) },
+      handle: (a, { kind, content }) => `Saved to ${this.writeDocument(this.store.conversation(a.conversationId)!, kind, content)}`
+    },
+    {
+      name: 'record_decision', kinds: ['orchestrator'],
+      description: 'Append a decision and its reason to the decision log that every member reads.',
+      schema: { decision: z.string().min(1), reason: z.string().min(1) },
+      handle: (a, { decision, reason }) =>
+        `Saved to ${this.writeDocument(this.store.conversation(a.conversationId)!, 'decisions', `- ${decision} Reason: ${reason}`, true)}`
+    },
+    {
+      name: 'create_tasks', kinds: ['orchestrator'],
+      description: 'Add tasks to the board in SDLC order. depends_on can point to existing tasks and to earlier tasks in the same call.',
+      schema: {
+        tasks: z.array(z.object({
+          title: z.string().min(1).describe('Short and specific, at most 8 words'),
+          role: z.string().describe('Role id of the assignee, for example implementor'),
+          description: z.string().min(1).describe('Complete instructions. The assignee does not see the chat.'),
+          acceptance_criteria: z.array(z.string().min(1)).min(1).describe('Testable statements'),
+          gates: z.array(z.string()).describe('Role ids that must approve, in order. Empty for none.'),
+          depends_on: z.array(z.string()).describe('Task ids, for example ["T1"]'),
+          files: z.array(z.string()).describe('Every file or folder, relative to the project, that the task creates or changes. Empty when unknown, and then the task runs alone.')
+        })).min(1)
+      },
+      handle: (a, { tasks }) => {
+        const created: Task[] = []
+        for (const t of tasks) {
+          this.checkRoles(t.role, t.gates)
+          created.push(this.store.addTask({
+            conversationId: a.conversationId, title: t.title, description: t.description, roleId: t.role,
+            files: this.checkFiles(t.files), criteria: t.acceptance_criteria, gates: t.gates, dependsOn: t.depends_on.map((d: string) => this.find(a, d).seq)
+          }))
+        }
+        const { phase } = this.store.conversation(a.conversationId)!
+        const list = created.map((t) => `${label(t)} ${t.title}`).join('\n')
+        if (phase === 'running') return `Created and queued:\n${list}`
+        if (phase === 'finished') this.store.updateConversation(a.conversationId, { phase: 'planning' })
+        this.unseenPlans.add(a.conversationId)
+        return `Created:\n${list}\nSummarise the plan for the user and ask for approval. Call start_work after the user agrees.`
+      }
+    },
+    {
+      name: 'update_task', kinds: ['orchestrator'],
+      description: 'Change a task that is not running and not finished. Omitted fields stay as they are.',
+      schema: {
+        task: z.string(), title: z.string().optional(), description: z.string().optional(), role: z.string().optional(),
+        acceptance_criteria: z.array(z.string()).min(1).optional(), gates: z.array(z.string()).optional(),
+        files: z.array(z.string()).optional()
+      },
+      handle: (a, args) => {
+        const task = this.find(a, args.task)
+        if (!['todo', 'blocked', 'needs_discussion', 'rejected'].includes(task.status))
+          throw new BoardError(`${label(task)} is "${task.status}" and cannot change now.`)
+        const roleId = args.role ?? task.roleId
+        const gates = args.gates ?? task.gates
+        this.checkRoles(roleId, gates)
+        this.store.updateTask(task.id, {
+          title: args.title ?? task.title, description: args.description ?? task.description, roleId, gates,
+          gateIndex: 0, criteria: args.acceptance_criteria ?? task.criteria,
+          files: this.checkFiles(args.files ?? task.files), parked: isStarted(task),
+          // A fresh session, so that the assignee reads the new text.
+          sessionId: null
+        })
+        return `${label(task)} updated.`
+      }
+    },
+    {
+      name: 'cancel_task', kinds: ['orchestrator'],
+      description: 'Cancel a task that is not running. Tasks that depend on it can then start.',
+      schema: { task: z.string(), reason: z.string().min(1) },
+      handle: (a, { task: ref, reason }) => {
+        const task = this.find(a, ref)
+        if (['in_progress', 'in_review', 'done'].includes(task.status)) throw new BoardError(`${label(task)} is "${task.status}" and cannot be cancelled.`)
+        this.store.addEvent(task.id, this.actorName(a), 'system', `Cancelled: ${reason}`)
+        this.store.updateTask(task.id, { status: 'cancelled' })
+        return `${label(task)} cancelled.`
+      }
+    },
+    {
+      name: 'start_work', kinds: ['orchestrator'],
+      description: 'Let the team start on the board. Call it only after the user approved the plan.',
+      schema: {},
+      handle: (a) => {
+        if (this.unseenPlans.has(a.conversationId))
+          throw new BoardError('The user has not seen this plan yet. Summarise it, ask for approval, and end your turn.')
+        this.startWork(a.conversationId)
+        return 'The team starts now. End your turn. The app wakes you when it needs you.'
+      }
+    },
+    {
+      name: 'answer_question', kinds: ['orchestrator'],
+      description: 'Answer a member who waits on a task with status needs_discussion. The member then continues.',
+      schema: { task: z.string(), answer: z.string().min(1) },
+      handle: (a, { task: ref, answer }) => {
+        const task = this.find(a, ref)
+        if (task.status !== 'needs_discussion') throw new BoardError(`${label(task)} has no open question.`)
+        this.store.addEvent(task.id, this.actorName(a), 'answer', answer)
+        this.store.updateTask(task.id, {
+          status: this.resumeStatus(task), pendingNote: `The orchestrator answered your question:\n${answer}`
+        })
+        return `${label(task)} continues.`
+      }
+    },
+    {
+      name: 'unblock_task', kinds: ['orchestrator'],
+      description: 'Put a blocked task back to work with guidance for the assignee.',
+      schema: { task: z.string(), guidance: z.string().min(1) },
+      handle: (a, { task: ref, guidance }) => {
+        const task = this.find(a, ref)
+        if (task.status !== 'blocked') throw new BoardError(`${label(task)} is not blocked.`)
+        this.store.addEvent(task.id, this.actorName(a), 'answer', guidance)
+        this.store.updateTask(task.id, {
+          status: this.resumeStatus(task),
+          pendingNote: [task.pendingNote, `Guidance from the orchestrator:\n${guidance}`].filter(Boolean).join('\n\n')
+        })
+        return `${label(task)} continues.`
+      }
+    },
+    {
+      name: 'reopen_task', kinds: ['orchestrator'],
+      description: 'Send a finished task back to its assignee, for example when a later task shows that it is wrong.',
+      schema: { task: z.string(), reason: z.string().min(1) },
+      handle: (a, { task: ref, reason }) => {
+        const task = this.find(a, ref)
+        if (task.status !== 'done') throw new BoardError(`${label(task)} is not done.`)
+        if (this.store.conversation(a.conversationId)!.phase === 'finished') this.store.updateConversation(a.conversationId, { phase: 'running' })
+        this.reject(task, this.actorName(a), reason)
+        this.store.updateTask(task.id, { parked: true })
+        return `${label(task)} goes back to the assignee.`
+      }
+    },
+    {
+      name: 'submit_work', kinds: ['worker', 'gate'],
+      description: 'Hand over your finished task. This is the only way to finish it.',
+      schema: {
+        summary: z.string().min(1).describe('What you did and which decisions you made'),
+        files: z.array(z.string()).describe('Files that you created or changed'),
+        verification: z.string().min(1).describe('Commands that you ran and their results, or why you ran none'),
+        open_points: z.string().describe('Known gaps and hints for the next member. Empty if none.')
+      },
+      handle: (a, args) => {
+        const task = this.own(a, 'in_progress')
+        const body = [
+          args.summary, args.files.length ? `Files: ${args.files.join(', ')}` : '',
+          `Verification: ${args.verification}`, args.open_points ? `Open: ${args.open_points}` : ''
+        ].filter(Boolean).join('\n\n')
+        this.store.addEvent(task.id, this.actorName(a), 'handover', body)
+        this.store.updateTask(task.id, { status: task.gates.length ? 'in_review' : 'done', gateIndex: 0, exclusive: false, pendingNote: null })
+        return 'Recorded. End your turn.'
+      }
+    },
+    {
+      name: 'ask_orchestrator', kinds: ['worker', 'gate'],
+      description: 'Ask about something that you cannot settle from the documents, the board, or the code. End your turn after it.',
+      schema: { question: z.string().min(1).describe('The question, the options, and your recommendation') },
+      handle: (a, { question }) => {
+        const task = this.store.task(a.taskId!)!
+        if (task.status !== 'in_progress' && task.status !== 'in_review') throw new BoardError(`${label(task)} is "${task.status}" now. End your turn.`)
+        this.store.addEvent(task.id, this.actorName(a), 'question', question)
+        this.store.updateTask(task.id, { status: 'needs_discussion' })
+        this.store.pushInbox(a.conversationId, 'board', `${this.actorName(a)} asks about ${label(task)} "${task.title}":\n${question}`)
+        return 'Sent. End your turn now. The answer arrives in your next message.'
+      }
+    },
+    {
+      name: 'approve_task', kinds: ['gate'],
+      description: 'Approve the task. Give evidence for every acceptance criterion.',
+      schema: {
+        evidence: z.array(z.object({
+          criterion: z.number().int().min(1).describe('Number of the criterion'),
+          proof: z.string().min(1).describe('File and line, or command and result')
+        }))
+      },
+      handle: (a, { evidence }) => {
+        const task = this.own(a, 'in_review')
+        const proven = new Set(evidence.map((e: { criterion: number }) => e.criterion))
+        const missing = task.criteria.map((_, i) => i + 1).filter((n) => !proven.has(n))
+        if (missing.length) throw new BoardError(`Evidence is missing for criterion ${missing.join(', ')}. Verify it, or reject the task.`)
+        this.store.addEvent(task.id, this.actorName(a), 'approved',
+          evidence.map((e: { criterion: number; proof: string }) => `${e.criterion}. ${e.proof}`).join('\n'))
+        const next = task.gateIndex + 1
+        this.store.updateTask(task.id, { gateIndex: next, exclusive: false, status: next < task.gates.length ? 'in_review' : 'done', pendingNote: null })
+        return 'Recorded. End your turn.'
+      }
+    },
+    {
+      name: 'retry_alone', kinds: ['gate'],
+      description: 'Postpone your check until no other task runs in the project. Use it when a check fails because of the unfinished work of another task.',
+      schema: { reason: z.string().min(1).describe('The failure and the task that causes it') },
+      handle: (a, { reason }) => {
+        const task = this.own(a, 'in_review')
+        if (task.exclusive) throw new BoardError('No other task runs now. Approve or reject.')
+        this.store.addEvent(task.id, this.actorName(a), 'comment', `Checks again when no other task runs: ${reason}`)
+        this.store.updateTask(task.id, { exclusive: true })
+        return 'Recorded. End your turn.'
+      }
+    },
+    {
+      name: 'reject_task', kinds: ['gate'],
+      description: 'Send the task back to the assignee.',
+      schema: { reasons: z.array(z.string().min(1)).min(1).describe('One problem per item: file, what is wrong, what is expected') },
+      handle: (a, { reasons }) => this.reject(this.own(a, 'in_review'), this.actorName(a), reasons.map((r: string) => `- ${r}`).join('\n'))
+    }
+  ]
+}

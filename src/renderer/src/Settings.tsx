@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Columns3, Palette, TriangleAlert, UsersRound, X, type LucideIcon } from 'lucide-react'
+import type { Agent, Choice, Fonts, Role, Settings, SettingsTab } from '../../shared/types.ts'
+import { api, errorText } from './api.ts'
+import { applySettings } from './fonts.ts'
+import { Picker } from './Picker.tsx'
+import { Team } from './Team.tsx'
+
+const TABS: Record<SettingsTab, { name: string; icon: LucideIcon }> = {
+  appearance: { name: 'Appearance', icon: Palette }, team: { name: 'Team', icon: UsersRound }, tasks: { name: 'Tasks', icon: Columns3 }
+}
+const SYSTEM: Choice = { value: 'system-ui', name: 'System' }
+const FONTS = [
+  { key: 'uiFont', name: 'Interface', note: 'Menus, board, and buttons' },
+  { key: 'userFont', name: 'Your messages', note: 'What you write in the chat' },
+  { key: 'agentFont', name: 'Agent responses', note: 'Replies in the chat and in task activity' },
+  { key: 'codeFont', name: 'Code', note: 'Code, commands, and file names' }
+] as const
+const SIZES = [12, 13, 14, 15, 16, 18]
+const LIMITS = [1, 2, 3, 4, 5, 6]
+
+export function SettingsWindow({ first }: { first: SettingsTab }) {
+  const [tab, setTab] = useState(first)
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [roles, setRoles] = useState<Role[]>([])
+  const [agents, setAgents] = useState<Agent[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const attempt = useCallback(async (action: () => Promise<unknown>) => {
+    try {
+      setError(null)
+      await action()
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }, [])
+  useEffect(() => {
+    void api.settings().then(setSettings)
+    void api.roles().then(setRoles)
+    void api.agents().then(setAgents)
+    return window.bridge.on('tab', setTab)
+  }, [])
+  const change = (fields: Partial<Settings>): void => {
+    const next = { ...settings!, ...fields }
+    setSettings(next)
+    applySettings(next)
+    void attempt(() => api.saveSettings(next))
+  }
+
+  if (!settings) return null
+  return (
+    <div className="app settings">
+      <nav className="sidebar">
+        <div className="drag titlebar" />
+        {(Object.keys(TABS) as SettingsTab[]).map((id) => {
+          const { name, icon: Icon } = TABS[id]
+          return <button key={id} className={`nav-item ${id === tab ? 'active' : ''}`} aria-current={id === tab ? 'page' : undefined} onClick={() => setTab(id)}><Icon size={16} />{name}</button>
+        })}
+      </nav>
+      <div className="stage">
+        {tab === 'team' ? <Team roles={roles} agents={agents} onChange={setRoles} attempt={attempt} /> : (
+          <main className="team">
+            <header className="bar drag"><div className="titles"><h1>{TABS[tab].name}</h1></div></header>
+            <div className="team-body">{tab === 'appearance' ? <Appearance settings={settings} change={change} /> : <Tasks settings={settings} change={change} />}</div>
+          </main>
+        )}
+      </div>
+      {error && (
+        <div className="toast" role="alert">
+          <TriangleAlert size={16} /><span>{error}</span>
+          <button className="icon" aria-label="Close" onClick={() => setError(null)}><X size={15} /></button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface TabProps { settings: Settings; change(fields: Partial<Settings>): void }
+
+function Appearance({ settings, change }: TabProps) {
+  const [fonts, setFonts] = useState<Fonts | null>(null)
+  useEffect(() => void api.fonts().then(setFonts), [])
+  const choices = (key: (typeof FONTS)[number]['key']): Choice[] | null => {
+    if (!fonts) return null
+    // All fonts stay available for code, because some coding fonts do not declare their fixed width.
+    const names = key === 'codeFont' ? [...new Set([...fonts.fixed, ...fonts.all])] : fonts.all
+    const list = names.map((name) => ({ value: name, name }))
+    return key === 'codeFont' ? list : [SYSTEM, ...list]
+  }
+  return (
+    <>
+      <section className="preview" aria-label="Preview">
+        <p className="user">Can Gold members get 10% off at checkout?</p>
+        <div className="agent">
+          <p>Yes. I add the rate in <code>src/discount.ts</code>, before tax:</p>
+          <pre>{'const rate = { gold: 0.10, silver: 0.05 }\nreturn total * (1 - rate[tier])'}</pre>
+        </div>
+      </section>
+      <section className="group">
+        {FONTS.map(({ key, name, note }) => (
+          <label key={key} className="setting">
+            <span><strong>{name}</strong><small>{note}</small></span>
+            <Picker value={settings[key]} choices={choices(key)} asFont onPick={(value) => change({ [key]: value })} />
+          </label>
+        ))}
+        <div className="setting">
+          <span><strong>Chat text size</strong><small>Your messages and agent responses</small></span>
+          <Segments name="Chat text size" options={SIZES} value={settings.chatSize} onPick={(chatSize) => change({ chatSize })} />
+        </div>
+      </section>
+    </>
+  )
+}
+
+function Tasks({ settings, change }: TabProps) {
+  return (
+    <section className="group">
+      <div className="setting">
+        <span><strong>Tasks at the same time</strong><small>Highest number for each project. 1 runs tasks one after another.</small></span>
+        <Segments name="Tasks at the same time" options={LIMITS} value={settings.parallel} onPick={(parallel) => change({ parallel })} />
+      </div>
+      <p className="setting-note">Tasks run together only when they change different files. A task that needs a file of another task waits until that task is done. More tasks at once use up your agent limits faster.</p>
+    </section>
+  )
+}
+
+function Segments({ name, options, value, onPick }: { name: string; options: number[]; value: number; onPick(value: number): void }) {
+  return (
+    <div className="segments" role="radiogroup" aria-label={name}>
+      {options.map((n) => <button key={n} role="radio" aria-checked={n === value} onClick={() => onPick(n)}>{n}</button>)}
+    </div>
+  )
+}

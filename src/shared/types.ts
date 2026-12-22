@@ -1,0 +1,206 @@
+export type Phase = 'planning' | 'running' | 'paused' | 'finished'
+
+export type TaskStatus =
+  | 'todo'
+  | 'in_progress'
+  | 'needs_discussion'
+  | 'blocked'
+  | 'in_review'
+  | 'rejected'
+  | 'done'
+  | 'cancelled'
+
+export interface Agent {
+  id: string
+  kind: 'claude' | 'opencode' | 'cmd'
+  label: string
+  command: string
+  /** Claude Code profile folder. Absent for the default profile. */
+  configDir?: string
+}
+
+export interface Choice {
+  value: string
+  name: string
+}
+
+export interface AgentOptions {
+  models: Choice[]
+  efforts: Choice[]
+}
+
+export interface Role {
+  id: string
+  name: string
+  /** Orchestrator plans, workers change the project, gates only judge. */
+  kind: 'orchestrator' | 'worker' | 'gate'
+  agentId: string
+  /** Empty string means the agent's own default. */
+  model: string
+  effort: string
+  instructions: string
+  builtin: boolean
+}
+
+export interface Project {
+  id: number
+  name: string
+  path: string
+  conversations: ConversationSummary[]
+}
+
+export interface ConversationSummary {
+  id: number
+  projectId: number
+  title: string
+  phase: Phase
+  createdAt: string
+}
+
+export interface Conversation extends ConversationSummary {
+  docsDir: string | null
+  sessionId: string | null
+  sessionAgent: string | null
+}
+
+export interface Message {
+  id: number
+  conversationId: number
+  author: 'user' | 'orchestrator' | 'system'
+  text: string
+  createdAt: string
+}
+
+export interface Task {
+  id: number
+  conversationId: number
+  /** Number inside the conversation. Agents and the user see it as T1, T2. */
+  seq: number
+  title: string
+  description: string
+  roleId: string
+  status: TaskStatus
+  criteria: string[]
+  gates: string[]
+  gateIndex: number
+  dependsOn: number[]
+  /** Project paths that the task may change. Empty means unknown, and then the task runs alone. */
+  files: string[]
+  /** Waits for files that another task has. It gives way until those are free. */
+  parked: boolean
+  /** A gate asked to check again while no other task runs. */
+  exclusive: boolean
+  rejections: number
+  sessionId: string | null
+  sessionAgent: string | null
+  /** Text the assignee receives when its next run starts. */
+  pendingNote: string | null
+  updatedAt: string
+}
+
+export interface TaskEvent {
+  id: number
+  taskId: number
+  actor: string
+  type: 'comment' | 'handover' | 'approved' | 'rejected' | 'question' | 'answer' | 'system'
+  body: string
+  createdAt: string
+}
+
+export interface Run {
+  id: number
+  conversationId: number
+  taskId: number | null
+  roleId: string
+  agentLabel: string
+  model: string
+  purpose: 'plan' | 'work' | 'review'
+  status: 'running' | 'finished' | 'failed' | 'cancelled'
+  error: string | null
+  startedAt: string
+  endedAt: string | null
+}
+
+export interface RunItem {
+  id: number
+  runId: number
+  kind: 'text' | 'thought' | 'tool'
+  key: string | null
+  text: string
+  status: string | null
+  createdAt: string
+}
+
+export interface Approval {
+  id: string
+  conversationId: number
+  taskId: number | null
+  roleName: string
+  title: string
+  detail: string
+}
+
+export interface Document {
+  kind: DocumentKind
+  path: string
+}
+
+export type DocumentKind = 'prd' | 'tech_spec' | 'decisions'
+
+export interface Settings {
+  uiFont: string
+  codeFont: string
+  /** The user's own messages in the chat. */
+  userFont: string
+  /** Replies of agents in the chat and in the task history. */
+  agentFont: string
+  chatSize: number
+  /** Most tasks that run at the same time in one project. */
+  parallel: number
+}
+
+export interface Fonts { all: string[]; fixed: string[] }
+
+export type SettingsTab = 'appearance' | 'team' | 'tasks'
+
+export interface Snapshot {
+  conversation: Conversation
+  messages: Message[]
+  tasks: Task[]
+  activeRuns: (Run & { latest: string | null })[]
+  approvals: Approval[]
+  documents: Document[]
+}
+
+export interface TaskDetail {
+  task: Task
+  events: TaskEvent[]
+  runs: (Run & { items: RunItem[] })[]
+}
+
+export interface Api {
+  projects(): Promise<Project[]>
+  addProject(): Promise<Project | null>
+  removeProject(id: number): Promise<void>
+  createConversation(projectId: number): Promise<number>
+  removeConversation(id: number): Promise<void>
+  snapshot(conversationId: number): Promise<Snapshot>
+  taskDetail(taskId: number): Promise<TaskDetail>
+  readDocument(conversationId: number, kind: DocumentKind): Promise<string>
+  sendMessage(conversationId: number, text: string): Promise<void>
+  stopOrchestrator(conversationId: number): Promise<void>
+  startWork(conversationId: number): Promise<void>
+  pauseWork(conversationId: number): Promise<void>
+  resolveApproval(id: string, allow: boolean): Promise<void>
+  agents(): Promise<Agent[]>
+  agentOptions(agentId: string, refresh: boolean): Promise<AgentOptions>
+  roles(): Promise<Role[]>
+  saveRole(role: Role): Promise<void>
+  removeRole(id: string): Promise<void>
+  settings(): Promise<Settings>
+  fonts(): Promise<Fonts>
+  saveSettings(settings: Settings): Promise<void>
+  openSettings(tab: SettingsTab): Promise<void>
+}
+
+export type ApiMethod = keyof Api
