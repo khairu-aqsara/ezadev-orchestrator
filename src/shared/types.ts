@@ -182,7 +182,7 @@ export interface ChangeSet {
 
 export interface Fonts { all: string[]; fixed: string[] }
 
-export type SettingsTab = 'appearance' | 'team' | 'tasks'
+export type SettingsTab = 'appearance' | 'team' | 'tasks' | 'about'
 
 export interface Snapshot {
   conversation: Conversation

@@ -331,6 +331,8 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .setting > span:first-child { flex: 1; min-width: 0; } .setting strong { font-weight: 600; } .setting small { display: block; color: var(--muted); font-size: 12px; }
 .setting .picker { flex: none; width: 250px; margin: 0; }
 .setting-note { padding: 0 16px 14px; max-width: 580px; color: var(--muted); }
+.about { display: grid; justify-items: center; margin-bottom: 24px; text-align: center; user-select: text; } .about h2 { margin-top: 8px; font-size: 21px; } .about small { color: var(--muted); }
+.about p { max-width: 520px; margin-top: 14px; line-height: 1.55; text-wrap: pretty; }
 .segments { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--well); }
 .segments button { min-width: 34px; height: 27px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .segments button[aria-checked='true'] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0003; }

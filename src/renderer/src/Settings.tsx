@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Columns3, Palette, TriangleAlert, UsersRound, X, type LucideIcon } from 'lucide-react'
+import { Columns3, Info, Palette, TriangleAlert, UsersRound, X, type LucideIcon } from 'lucide-react'
 import type { Agent, Choice, Fonts, Role, Settings, SettingsTab } from '../../shared/types.ts'
+import icon from '../../../build/icon.svg'
+import { author, version } from '../../../package.json'
 import { api, errorText } from './api.ts'
 import { applySettings } from './fonts.ts'
 import { Picker } from './Picker.tsx'
 import { Team } from './Team.tsx'
 
 const TABS: Record<SettingsTab, { name: string; icon: LucideIcon }> = {
-  appearance: { name: 'Appearance', icon: Palette }, team: { name: 'Team', icon: UsersRound }, tasks: { name: 'Tasks', icon: Columns3 }
+  appearance: { name: 'Appearance', icon: Palette }, team: { name: 'Team', icon: UsersRound }, tasks: { name: 'Tasks', icon: Columns3 },
+  about: { name: 'About', icon: Info }
 }
 const SYSTEM: Choice = { value: 'system-ui', name: 'System' }
 const FONTS = [
@@ -60,7 +63,11 @@ export function SettingsWindow({ first }: { first: SettingsTab }) {
         {tab === 'team' ? <Team roles={roles} agents={agents} onChange={setRoles} attempt={attempt} /> : (
           <main className="team">
             <header className="bar drag"><div className="titles"><h1>{TABS[tab].name}</h1></div></header>
-            <div className="team-body">{tab === 'appearance' ? <Appearance settings={settings} change={change} /> : <Tasks settings={settings} change={change} />}</div>
+            <div className="team-body">
+              {tab === 'appearance' && <Appearance settings={settings} change={change} />}
+              {tab === 'tasks' && <Tasks settings={settings} change={change} />}
+              {tab === 'about' && <About />}
+            </div>
           </main>
         )}
       </div>
@@ -120,6 +127,23 @@ function Tasks({ settings, change }: TabProps) {
       </div>
       <p className="setting-note">Tasks run together only when they change different files. A task that needs a file of another task waits until that task is done. More tasks at once use up your agent limits faster.</p>
     </section>
+  )
+}
+
+function About() {
+  return (
+    <>
+      <section className="about">
+        <img src={icon} alt="" width={104} height={104} />
+        <h2>Ezadev Orchestrator</h2>
+        <small>Version {version}</small>
+        <p>Turns the coding agents on your computer into one software team. You describe what you need in a chat. The orchestrator writes the plan, and after you approve it, gives each task to a team member and has the work reviewed. You follow everything on the board and commit the changes you want to keep.</p>
+      </section>
+      <section className="group">
+        <div className="setting"><span><strong>Author</strong></span><span>{author}</span></div>
+        <div className="setting"><span><strong>Works with</strong></span><span>Claude Code, OpenCode, Command Code</span></div>
+      </section>
+    </>
   )
 }
 
