@@ -141,7 +141,17 @@ button.icon:hover { color: var(--ink); background: color-mix(in srgb, var(--ink)
 .composer { border: 1px solid var(--line); border-radius: 16px; background: var(--raised); padding: 13px 9px 9px 15px; box-shadow: var(--shadow); transition: border-color .12s, box-shadow .12s; }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent), var(--shadow); }
 .composer textarea { width: 100%; resize: none; border: 0; outline: 0; background: none; font-size: var(--chat-size); padding: 0; display: block; }
-.composer .row { justify-content: space-between; margin-top: 9px; }
+.composer .row { margin-top: 9px; } .composer .send { margin-left: auto; } .composer .icon { flex: none; margin-left: -7px; }
+.dropping .composer { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; } .attachments:not(:last-child) { margin-bottom: 9px; }
+.attachments > * { position: relative; display: flex; align-items: center; gap: 7px; max-width: 220px; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font: 500 12px var(--ui-font); }
+.attachments > .image { height: auto; padding: 0; overflow: hidden; } .attachments img { display: block; min-width: 40px; max-width: 200px; height: 64px; object-fit: cover; }
+.messages .attachments img { height: auto; min-height: 40px; max-height: 180px; }
+.attachments .remove { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.attachments .image .remove { position: absolute; top: 4px; right: 4px; color: #fff; background: #000a; }
+.model-menu { position-area: top span-right; position-try-fallbacks: flip-inline; width: 390px; margin: 0 0 8px; padding: 14px 16px; border: 0; border-radius: 15px; overflow: visible; color: var(--ink); background: var(--raised); box-shadow: 0 0 0 1px var(--line), var(--lift); }
+.model-menu h2 { font-size: 13px; } .model-menu .muted { font-size: 12px; } .model-menu .row { justify-content: space-between; margin-top: 10px; }
+.model-menu .picker ul { top: auto; bottom: 100%; margin: 0 0 5px; }
 .agent-chip { min-width: 0; height: 26px; margin-left: -7px; padding: 0 8px 0 5px; border: 0; background: none; color: var(--muted); font-size: 12px; }
 .agent-chip:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
 .send { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); }

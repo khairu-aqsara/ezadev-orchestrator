@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
 import type { Api, Approval, SettingsTab } from '../shared/types.ts'
 import { LocalAgents, loginShellEnv } from './agents.ts'
+import { Attachments } from './attachments.ts'
 import { Board } from './board.ts'
 import { Changes } from './changes.ts'
 import { Store } from './db.ts'
@@ -119,6 +120,7 @@ async function start(): Promise<void> {
   const env = await loginShellEnv()
   const changes = new Changes(join(data, 'snapshots'), store, env)
   void changes.recover()
+  const attachments = new Attachments(join(data, 'attachments'))
   const agents = new LocalAgents({
     env, boardServer, probeDir: join(data, 'probe'),
     adapterPath: join(app.getAppPath(), 'node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js')
@@ -177,6 +179,7 @@ async function start(): Promise<void> {
       dropApprovals((a) => a.conversationId === id)
       await engineRef.release(id)
       store.removeConversation(id)
+      attachments.remove(id)
     },
     async snapshot(id) {
       const conversation = store.conversation(id)
@@ -198,9 +201,18 @@ async function start(): Promise<void> {
       const path = board.documentPath(conversationId, kind)
       return path ? readFileSync(path, 'utf8') : ''
     },
-    async sendMessage(id, text) {
+    async sendMessage(id, text, uploads) {
       if (!existsSync(store.projectOf(id).path)) throw new Error(`The project folder is missing: ${store.projectOf(id).path}`)
-      engineRef.userMessage(id, text)
+      engineRef.userMessage(id, text, attachments.save(id, uploads))
+    },
+    readAttachment: async (messageId, index) => new Uint8Array(readFileSync(store.attachment(messageId, index)!.path)),
+    async openAttachment(messageId, index) {
+      const failure = await shell.openPath(store.attachment(messageId, index)!.path)
+      if (failure) throw new Error(failure)
+    },
+    async setOrchestrator(id, choice) {
+      store.updateConversation(id, { orchestrator: choice })
+      changed(id)
     },
     async stopOrchestrator(id) {
       dropApprovals((a) => a.conversationId === id && a.taskId === null)

@@ -29,15 +29,18 @@ export interface AgentOptions {
   efforts: Choice[]
 }
 
-export interface Role {
+/** Who runs a role. An empty string means the agent's own default. */
+export interface AgentChoice {
+  agentId: string
+  model: string
+  effort: string
+}
+
+export interface Role extends AgentChoice {
   id: string
   name: string
   /** Orchestrator plans, workers change the project, gates only judge. */
   kind: 'orchestrator' | 'worker' | 'gate'
-  agentId: string
-  /** Empty string means the agent's own default. */
-  model: string
-  effort: string
   instructions: string
   builtin: boolean
 }
@@ -59,8 +62,23 @@ export interface ConversationSummary {
 
 export interface Conversation extends ConversationSummary {
   docsDir: string | null
+  /** The user's choice for this conversation. Null means the choice of the team. */
+  orchestrator: AgentChoice | null
   sessionId: string | null
   sessionAgent: string | null
+}
+
+/** A file that the user sends in the chat. */
+export interface Upload {
+  name: string
+  mime: string
+  data: Uint8Array<ArrayBuffer>
+}
+
+export interface Attachment {
+  name: string
+  mime: string
+  path: string
 }
 
 export interface Message {
@@ -68,6 +86,7 @@ export interface Message {
   conversationId: number
   author: 'user' | 'orchestrator' | 'system'
   text: string
+  attachments: Attachment[]
   createdAt: string
 }
 
@@ -208,7 +227,10 @@ export interface Api {
   snapshot(conversationId: number): Promise<Snapshot>
   taskDetail(taskId: number): Promise<TaskDetail>
   readDocument(conversationId: number, kind: DocumentKind): Promise<string>
-  sendMessage(conversationId: number, text: string): Promise<void>
+  sendMessage(conversationId: number, text: string, uploads: Upload[]): Promise<void>
+  readAttachment(messageId: number, index: number): Promise<Uint8Array<ArrayBuffer>>
+  openAttachment(messageId: number, index: number): Promise<void>
+  setOrchestrator(conversationId: number, choice: AgentChoice | null): Promise<void>
   stopOrchestrator(conversationId: number): Promise<void>
   startWork(conversationId: number): Promise<void>
   pauseWork(conversationId: number): Promise<void>

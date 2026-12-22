@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, CircleAlert, Plus, RefreshCw, RotateCw, Trash2 } from 'lucide-react'
-import type { Agent, AgentOptions, Role } from '../../shared/types.ts'
-import { api, errorText } from './api.ts'
-import { Picker } from './Picker.tsx'
+import { useEffect } from 'react'
+import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import type { Agent, Role } from '../../shared/types.ts'
+import { AgentFields, useAgentOptions } from './AgentFields.tsx'
+import { api } from './api.ts'
 import { AgentMark, RoleAvatar } from './visuals.tsx'
 
 const KINDS: Record<Role['kind'], string> = {
@@ -19,17 +19,7 @@ interface Props {
 }
 
 export function Team({ roles, agents, onChange, attempt }: Props) {
-  const [options, setOptions] = useState<Record<string, AgentOptions | string | undefined>>({})
-  const requested = useRef(new Set<string>())
-
-  const load = (agentId: string, refresh = false): void => {
-    if (!agentId || (requested.current.has(agentId) && !refresh)) return
-    requested.current.add(agentId)
-    setOptions((o) => ({ ...o, [agentId]: undefined }))
-    api.agentOptions(agentId, refresh)
-      .then((r) => setOptions((o) => ({ ...o, [agentId]: r })))
-      .catch((e) => setOptions((o) => ({ ...o, [agentId]: errorText(e) })))
-  }
+  const { options, load } = useAgentOptions()
   useEffect(() => roles.forEach((r) => load(r.agentId)), [roles])
 
   const save = (role: Role) => attempt(async () => {
@@ -56,8 +46,6 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
         <p className="lead">Choose who does what. Changes apply from the next agent run, in all projects.</p>
         <div className="roles">
         {roles.map((role) => {
-          const known = options[role.agentId]
-          const lists = typeof known === 'object' ? known : null
           return (
             <section key={role.id} className="role">
               <div className="role-head">
@@ -70,26 +58,8 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
                 <p className="muted">{KINDS[role.kind]}</p>
                 </div>
               </div>
-              <div className="fields">
-                <label className="wide">Agent
-                  <span className="select"><AgentMark agent={agents.find((a) => a.id === role.agentId)} /><select value={role.agentId} onChange={(e) => save({ ...role, agentId: e.target.value, model: '', effort: '' })}>
-                    {!agents.some((a) => a.id === role.agentId) && <option value={role.agentId}>Not found</option>}
-                    {agents.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-                  </select><ChevronDown size={14} /></span>
-                </label>
-                <label>Model
-                  <Picker value={role.model} choices={lists && [{ value: '', name: 'Agent default' }, ...lists.models]} onPick={(model) => save({ ...role, model })} />
-                </label>
-                <label>Effort
-                  <span className="select plain"><select value={role.effort} disabled={!lists?.efforts.length} onChange={(e) => save({ ...role, effort: e.target.value })}>
-                    <option value="">Agent default</option>
-                    {lists?.efforts.map((c) => <option key={c.value} value={c.value}>{c.name}</option>)}
-                  </select><ChevronDown size={14} /></span>
-                </label>
-              </div>
-              {typeof known === 'string' && (
-                <p className="run-error"><CircleAlert size={14} /><span>Could not read the models: {known}</span><button className="soft" onClick={() => load(role.agentId, true)}><RotateCw size={12} />Try again</button></p>
-              )}
+              <AgentFields value={role} agents={agents} known={options[role.agentId]} onRetry={() => load(role.agentId, true)}
+                onPick={({ agentId, model, effort }) => save({ ...role, agentId, model, effort })} />
               <details>
                 <summary><ChevronRight size={13} className="chevron" />Role instructions</summary>
                 <p className="muted">Added on top of the agent's CLAUDE.md. It does not replace it.</p>

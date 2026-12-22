@@ -1,5 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { pathToFileURL } from 'node:url'
+import type { Attachment } from '../shared/types.ts'
 
 export interface LaunchSpec {
   command: string
@@ -126,8 +129,12 @@ export class AcpConnection {
     return this.request('session/set_mode', { sessionId, modeId }, STARTUP_TIMEOUT_MS)
   }
 
-  async prompt(sessionId: string, text: string): Promise<string> {
-    const res = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+  async prompt(sessionId: string, text: string, files: Attachment[] = []): Promise<string> {
+    const shown = files.flatMap((f): object[] => {
+      if (!f.mime.startsWith('image/')) return [{ type: 'resource_link', uri: pathToFileURL(f.path).href, name: f.name, mimeType: f.mime }]
+      return this.capabilities.promptCapabilities?.image ? [{ type: 'image', mimeType: f.mime, data: readFileSync(f.path, 'base64') }] : []
+    })
+    const res = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }, ...shown] })
     return res.stopReason
   }
 

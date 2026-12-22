@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
-  Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Task, TaskEvent
+  Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Task, TaskEvent
 } from '../shared/types.ts'
 
 const SCHEMA = `
@@ -50,13 +50,24 @@ CREATE INDEX IF NOT EXISTS task_events_task ON task_events (taskId);
 
 type Row = Record<string, any>
 const now = (): string => new Date().toISOString()
-const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files'])
+const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files', 'orchestrator'])
 /** Columns that came after the first version. */
-const ADDED_TASK_COLUMNS = {
-  files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0'
+const ADDED_COLUMNS = {
+  tasks: { files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0' },
+  conversations: { orchestrator: 'TEXT' },
+  messages: { attachments: "TEXT NOT NULL DEFAULT '[]'" },
+  inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
 }
 const DEFAULT_SETTINGS: Settings = {
   uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3
+}
+
+/** News that the orchestrator has not read yet. */
+export interface InboxItem {
+  id: number
+  source: 'user' | 'board'
+  text: string
+  attachments: Attachment[]
 }
 
 /** Git trees of the project before and after a run. No end means that the run goes on or was cut off. */
@@ -73,6 +84,9 @@ export interface RunChanges {
 const CHANGES = 'SELECT c.*, r.conversationId, r.taskId FROM run_changes c JOIN runs r ON r.id = c.runId'
 const toChanges = (r: Row): RunChanges => ({ ...r, paths: JSON.parse(r.paths) }) as RunChanges
 
+const toConversation = (r: Row): Conversation => ({ ...r, orchestrator: JSON.parse(r.orchestrator) }) as Conversation
+const withAttachments = <T>(r: Row): T => ({ ...r, attachments: JSON.parse(r.attachments) }) as T
+
 const toTask = (r: Row): Task =>
   ({
     ...r, criteria: JSON.parse(r.criteria), gates: JSON.parse(r.gates), dependsOn: JSON.parse(r.dependsOn), files: JSON.parse(r.files),
@@ -86,9 +100,11 @@ export class Store {
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
     this.db.exec(SCHEMA)
-    const present = new Set(this.all<{ name: string }>('PRAGMA table_info(tasks)').map((c) => c.name))
-    for (const [name, type] of Object.entries(ADDED_TASK_COLUMNS))
-      if (!present.has(name)) this.db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`)
+    for (const [table, columns] of Object.entries(ADDED_COLUMNS)) {
+      const present = new Set(this.all<{ name: string }>(`PRAGMA table_info(${table})`).map((c) => c.name))
+      for (const [name, type] of Object.entries(columns))
+        if (!present.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`)
+    }
   }
 
   close(): void {
@@ -159,11 +175,12 @@ export class Store {
   }
 
   conversation(id: number): Conversation | undefined {
-    return this.get('SELECT * FROM conversations WHERE id = ?', id)
+    const row = this.get<Row>('SELECT * FROM conversations WHERE id = ?', id)
+    return row && toConversation(row)
   }
 
   conversationsIn(phase: Phase): Conversation[] {
-    return this.all('SELECT * FROM conversations WHERE phase = ? ORDER BY id', phase)
+    return this.all<Row>('SELECT * FROM conversations WHERE phase = ? ORDER BY id', phase).map(toConversation)
   }
 
   updateConversation(id: number, fields: Partial<Omit<Conversation, 'id'>>): void {
@@ -173,12 +190,18 @@ export class Store {
   // Chat
 
   messages(conversationId: number): Message[] {
-    return this.all('SELECT * FROM messages WHERE conversationId = ? ORDER BY id', conversationId)
+    return this.all<Row>('SELECT * FROM messages WHERE conversationId = ? ORDER BY id', conversationId).map((r) => withAttachments<Message>(r))
   }
 
-  addMessage(conversationId: number, author: Message['author'], text: string): number {
+  attachment(messageId: number, index: number): Attachment | undefined {
+    const row = this.get<Row>('SELECT attachments FROM messages WHERE id = ?', messageId)
+    return row && JSON.parse(row.attachments)[index]
+  }
+
+  addMessage(conversationId: number, author: Message['author'], text: string, attachments: Attachment[] = []): number {
     return this.run(
-      'INSERT INTO messages (conversationId, author, text, createdAt) VALUES (?, ?, ?, ?)', conversationId, author, text, now()
+      'INSERT INTO messages (conversationId, author, text, attachments, createdAt) VALUES (?, ?, ?, ?, ?)',
+      conversationId, author, text, JSON.stringify(attachments), now()
     )
   }
 
@@ -186,12 +209,12 @@ export class Store {
     this.run('UPDATE messages SET text = ? WHERE id = ?', text, id)
   }
 
-  pushInbox(conversationId: number, source: 'user' | 'board', text: string): void {
-    this.run('INSERT INTO inbox (conversationId, source, text) VALUES (?, ?, ?)', conversationId, source, text)
+  pushInbox(conversationId: number, source: 'user' | 'board', text: string, attachments: Attachment[] = []): void {
+    this.run('INSERT INTO inbox (conversationId, source, text, attachments) VALUES (?, ?, ?, ?)', conversationId, source, text, JSON.stringify(attachments))
   }
 
-  inbox(conversationId: number): { id: number; source: 'user' | 'board'; text: string }[] {
-    return this.all('SELECT * FROM inbox WHERE conversationId = ? ORDER BY id', conversationId)
+  inbox(conversationId: number): InboxItem[] {
+    return this.all<Row>('SELECT * FROM inbox WHERE conversationId = ? ORDER BY id', conversationId).map((r) => withAttachments<InboxItem>(r))
   }
 
   inboxConversations(): number[] {

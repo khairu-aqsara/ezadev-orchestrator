@@ -13,20 +13,22 @@ type Turn = (call: (tool: string, args?: object) => string, prompt: string, edit
 
 let dir: string, store: Store, board: Board, engine: Engine, conversation: number
 let script: Record<string, Turn[]>
-let opened: { role: string; sessionId: string | null }[]
+let opened: { role: string; sessionId: string | null; model: string }[]
 let failOpen: string | null
 let calls: string[]
+let files: string[]
 
 /** Plays an agent: each prompt of a role runs the next scripted turn of that role. */
 const runner: AgentRunner = {
   label: (id) => id,
   async open(o: OpenOptions) {
-    opened.push({ role: o.role.id, sessionId: o.sessionId })
+    opened.push({ role: o.role.id, sessionId: o.sessionId, model: o.role.model })
     if (failOpen === o.role.id) throw new Error('no login')
     const call = (tool: string, args: object = {}): string => board.call(o.actor as Actor, tool, args).text
     return {
       sessionId: o.sessionId ?? `s${opened.length}`, resumed: o.sessionId !== null, cancel() {}, close() {},
-      async prompt(text) {
+      async prompt(text, shown = []) {
+        files.push(...shown.map((i) => i.path))
         const turn = script[o.role.id]?.shift()
         if (!turn) throw new Error(`unexpected turn of ${o.role.id}: ${text}`)
         const edit = (file: string) => o.onPermission({ toolCallId: '1', kind: 'edit', rawInput: { file_path: join(dir, file) } } as ToolCallInfo)
@@ -63,7 +65,7 @@ beforeEach(() => {
     changed() {}, permission: async () => true, attention: (_, a) => void calls.push(a.title)
   })
   conversation = store.createConversation(store.addProject('p', dir).id)
-  script = {}; opened = []; failOpen = null; calls = []
+  script = {}; opened = []; failOpen = null; calls = []; files = []
 })
 afterEach(() => { engine.shutdown(); rmSync(dir, { recursive: true }) })
 
@@ -316,4 +318,37 @@ test('the user sends a finished task back with comments', async () => {
   expect(note).toContain('a.ts: use a constant')
   await vi.waitFor(() => expect(closing).toContain('sent tasks back with these comments'))
   expect(store.tasks(conversation)[0].rejections).toBe(0)
+})
+
+test('attached files reach the orchestrator by path, and as files', async () => {
+  let first = '', later = ''
+  script = { orchestrator: [(_, p) => void (first = p), (_, p) => void (later = p)] }
+  const image = { name: 'a.png', mime: 'image/png', path: '/files/a.png' }, pdf = { name: 'b.pdf', mime: 'application/pdf', path: '/files/b.pdf' }
+  engine.userMessage(conversation, '', [image, pdf])
+  await vi.waitFor(() => expect(first).toContain('/files/b.pdf'))
+  expect(first).toContain('/files/a.png')
+  expect(first).not.toContain('<earlier_chat>')
+  expect(files).toEqual(['/files/a.png', '/files/b.pdf'])
+  expect(store.conversation(conversation)!.title).toBe('a.png')
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
+  // Another agent starts without memory, so it needs the old files too.
+  store.updateConversation(conversation, { orchestrator: { agentId: 'other', model: '', effort: '' } })
+  engine.userMessage(conversation, 'and now?')
+  await vi.waitFor(() => expect(later).toContain('and now?'))
+  expect(later).toMatch(/<earlier_chat>[^]*\/files\/b\.pdf/)
+})
+
+test('a model chosen in one conversation applies there only, and keeps the session', async () => {
+  const second = store.createConversation(store.projectOf(conversation).id)
+  script = { orchestrator: [() => {}, () => {}, () => {}] }
+  const say = async (id: number, turns: number) => {
+    engine.userMessage(id, 'hi')
+    await vi.waitFor(() => { expect(script.orchestrator).toHaveLength(3 - turns); expect(store.activeRuns(id)).toHaveLength(0) })
+  }
+  await say(conversation, 1)
+  store.updateConversation(conversation, { orchestrator: { agentId: 'fake', model: 'fast', effort: '' } })
+  await say(conversation, 2)
+  await say(second, 3)
+  expect(opened.map((o) => o.model)).toEqual(['', 'fast', ''])
+  expect(opened[1].sessionId).toBe('s1')
 })

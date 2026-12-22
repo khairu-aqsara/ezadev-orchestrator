@@ -1,15 +1,15 @@
 import { isCovered, isStarted, overlaps } from '../shared/scope.ts'
 import type { SessionUpdate, ToolCallInfo } from './acp.ts'
 import type { Actor, Board } from './board.ts'
-import type { Store } from './db.ts'
+import type { InboxItem, Store } from './db.ts'
 import { editedProjectFiles } from './policy.ts'
-import type { Role, Run, Task } from '../shared/types.ts'
+import type { Attachment, Role, Run, Task } from '../shared/types.ts'
 
 export interface AgentHandle {
   sessionId: string
   /** False when the agent could not continue the old session and started an empty one. */
   resumed: boolean
-  prompt(text: string): Promise<string>
+  prompt(text: string, files?: Attachment[]): Promise<string>
   cancel(): void
   close(): void
 }
@@ -46,6 +46,13 @@ export interface Attention { title: string; body: string }
 const MAX_NUDGES = 2
 const ORCHESTRATOR_IDLE_MS = 10 * 60_000
 const HISTORY_MESSAGES = 40
+
+/** The path also serves a member that gets it in a task, and an agent that ignores a PDF inside the message. */
+function withFiles({ text, attachments }: { text: string; attachments: Attachment[] }): string {
+  if (!attachments.length) return text
+  return `${text}\n\n<attachments>\nThe user attached these files. Read a file before you say anything about its content. Members do not see this chat, so put the path of a file in the task that needs it.\n${
+    attachments.map((a) => a.path).join('\n')}\n</attachments>`.trim()
+}
 
 interface ActiveTask {
   projectId: number
@@ -270,8 +277,8 @@ export class Engine {
   }
 
   private async runOrchestrator(conversationId: number): Promise<void> {
-    const role = this.store.role('orchestrator')!
     const conversation = this.store.conversation(conversationId)!
+    const role: Role = { ...this.store.role('orchestrator')!, ...conversation.orchestrator }
     const cwd = this.store.projectOf(conversationId).path
     const inbox = this.store.inbox(conversationId)
     const settings = JSON.stringify([role.agentId, role.model, role.effort, role.instructions])
@@ -297,7 +304,7 @@ export class Engine {
     let failure: string | null = null
     try {
       const recorded = this.changes.begin(session.runId, conversationId)
-      const news = inbox.map((m) => (m.source === 'user' ? m.text : `<board_event>\n${m.text}\n</board_event>`)).join('\n\n')
+      const news = inbox.map((m) => (m.source === 'user' ? withFiles(m) : `<board_event>\n${m.text}\n</board_event>`)).join('\n\n')
       let prompt = news
       if (!session.handle) {
         const actor: Actor = { conversationId, roleId: role.id, kind: 'orchestrator', taskId: null }
@@ -310,7 +317,7 @@ export class Engine {
         if (!session.handle.resumed) prompt = this.introduction(conversationId, inbox) + news
       }
       await recorded
-      if (!session.stopped) await session.handle.prompt(prompt)
+      if (!session.stopped) await session.handle.prompt(prompt, inbox.flatMap((m) => m.attachments))
       this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'finished')
     } catch (e) {
@@ -352,10 +359,11 @@ export class Engine {
   }
 
   /** Context for an orchestrator session that knows nothing: a new request, or a switch to another agent. */
-  private introduction(conversationId: number, inbox: { text: string }[]): string {
+  private introduction(conversationId: number, inbox: InboxItem[]): string {
     const team = this.store.roles().filter((r) => r.kind !== 'orchestrator').map((r) => `${r.id} (${r.kind}): ${r.name}`).join('\n')
-    const pending = new Set(inbox.map((m) => m.text))
-    const history = this.store.messages(conversationId).filter((m) => m.text && !pending.has(m.text)).slice(-HISTORY_MESSAGES)
+    const pending = new Set(inbox.map(withFiles))
+    const history = this.store.messages(conversationId).map((m) => ({ author: m.author, text: withFiles(m) }))
+      .filter((m) => m.text && !pending.has(m.text)).slice(-HISTORY_MESSAGES)
     const parts = [`<team>\n${team}\n</team>`]
     const docs = this.board.documents(conversationId)
     if (docs.length) parts.push(`<documents>\n${docs.map((d) => `${d.kind}: ${d.path}`).join('\n')}\n</documents>`)
@@ -419,11 +427,11 @@ export class Engine {
 
   // User actions
 
-  userMessage(conversationId: number, text: string): void {
+  userMessage(conversationId: number, text: string, attachments: Attachment[] = []): void {
     const { title } = this.store.conversation(conversationId)!
-    if (!title) this.store.updateConversation(conversationId, { title: text.replace(/\s+/g, ' ').trim().slice(0, 60) })
-    this.store.addMessage(conversationId, 'user', text)
-    this.store.pushInbox(conversationId, 'user', text)
+    if (!title) this.store.updateConversation(conversationId, { title: (text || attachments[0].name).replace(/\s+/g, ' ').trim().slice(0, 60) })
+    this.store.addMessage(conversationId, 'user', text, attachments)
+    this.store.pushInbox(conversationId, 'user', text, attachments)
     this.hooks.changed(conversationId)
     this.tick()
   }

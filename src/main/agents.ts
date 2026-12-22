@@ -55,8 +55,12 @@ export function findAgents(env: Env, home = homedir()): Agent[] {
   return found
 }
 
-const flatten = (option: ConfigOption | undefined): Choice[] =>
+const listed = (option: ConfigOption | undefined): Choice[] =>
   (option?.options ?? []).flatMap((o) => (o.options ? o.options : o.value !== undefined ? [{ value: o.value, name: o.name }] : []))
+const offers = (option: ConfigOption | undefined, value: string): boolean => listed(option).some((c) => c.value === value)
+
+const flatten = (option: ConfigOption | undefined): Choice[] =>
+  listed(option)
     .filter((c) => c.value !== 'default') // The app has its own entry for the default.
     .map(({ value, name }) => ({ value, name }))
 
@@ -69,6 +73,8 @@ export class LocalAgents implements AgentRunner {
   private boardServer: BoardServer
   private adapterPath: string
   private probeDir: string
+  /** The model that each agent uses when the user chose none. */
+  private defaultModels = new Map<string, string | undefined>()
 
   constructor(options: { env: Env; boardServer: BoardServer; adapterPath: string; probeDir: string }) {
     this.env = clean(options.env)
@@ -84,7 +90,7 @@ export class LocalAgents implements AgentRunner {
 
   private agent(id: string): Agent {
     const agent = this.agents.find((a) => a.id === id)
-    if (!agent) throw new Error(`Agent "${id}" is not installed on this computer. Choose another one in Team.`)
+    if (!agent) throw new Error(`Agent "${id}" is not installed on this computer. Choose another one.`)
     return agent
   }
 
@@ -104,15 +110,22 @@ export class LocalAgents implements AgentRunner {
     return { command: agent.command, args: ['acp'], env: this.env }
   }
 
-  /** Models and efforts that the agent offers. It opens one empty session, because only a session lists them. */
+  /** Models and efforts that the agent offers. */
   async options(agentId: string): Promise<AgentOptions> {
+    const info = await this.probe(agentId)
+    return { models: flatten(byCategory(info, 'model')), efforts: flatten(byCategory(info, 'thought_level')) }
+  }
+
+  /** Opens one empty session, because only a session lists the options. */
+  private async probe(agentId: string): Promise<SessionInfo> {
     mkdirSync(this.probeDir, { recursive: true })
     const connection = new AcpConnection(this.launch(this.agent(agentId)), this.probeDir, { onUpdate() {}, onPermission: async () => false })
     try {
       await connection.initialize()
       const info = await connection.newSession({ cwd: this.probeDir, mcpServers: [] })
       await connection.discardSession(info.sessionId)
-      return { models: flatten(byCategory(info, 'model')), efforts: flatten(byCategory(info, 'thought_level')) }
+      this.defaultModels.set(agentId, byCategory(info, 'model')?.currentValue)
+      return info
     } finally {
       connection.close()
     }
@@ -145,20 +158,31 @@ export class LocalAgents implements AgentRunner {
         })
         resumed = info !== null
       }
-      info ??= await connection.newSession(params)
+      if (!info) {
+        info = await connection.newSession(params)
+        this.defaultModels.set(agent.id, byCategory(info, 'model')?.currentValue)
+      }
       const { sessionId } = info
       // The mode that asks. Without it a profile in "auto" pushes to a remote with no question.
       if (info.modes?.availableModes.some((m) => m.id === 'default')) await connection.setMode(sessionId, 'default')
-      await this.choose(connection, info, 'model', options.role.model)
-      await this.choose(connection, info, 'thought_level', options.role.effort)
+      let { model, effort } = options.role
+      if (resumed) {
+        // An old session keeps its last choice, also after the user went back to the default.
+        if (!model && !this.defaultModels.has(agent.id)) await this.probe(agent.id)
+        model ||= this.defaultModels.get(agent.id) ?? ''
+        effort ||= 'default'
+      }
+      await this.choose(connection, info, 'model', model)
+      // Another model can offer other efforts.
+      if (offers(byCategory(info, 'thought_level'), effort)) await this.choose(connection, info, 'thought_level', effort)
 
       let preamble = agent.kind === 'claude' || resumed ? '' : `<role_instructions>\n${role}\n</role_instructions>\n\n`
       return {
         sessionId, resumed, close,
-        prompt: (text) => {
+        prompt: (text, files) => {
           const full = preamble + text
           preamble = ''
-          return connection.prompt(sessionId, full)
+          return connection.prompt(sessionId, full, files)
         },
         cancel: () => connection.cancel(sessionId)
       }

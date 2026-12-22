@@ -101,6 +101,8 @@ export function App() {
 
   if (!projects) return null
   const project = projects.find((p) => p.conversations.some((c) => c.id === selected))
+  // A conversation can have its own agent and model for the orchestrator.
+  const members = roles.map((r) => (r.kind === 'orchestrator' ? { ...r, ...snapshot?.conversation.orchestrator } : r))
 
   return (
     <div className={`app ${sidebar ? '' : 'no-sidebar'}`} style={{ '--chat': `${chatWidth}px` } as React.CSSProperties}>
@@ -124,9 +126,9 @@ export function App() {
       <div className={`stage ${snapshot && project ? 'split' : ''}`}>
       {snapshot && project ? (
         <>
-          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} roles={roles} agents={agents} attempt={attempt} onPanel={setPanel} onTeam={team} />
+          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} roles={members} agents={agents} attempt={attempt} onPanel={setPanel} onTeam={team} />
           <div className="splitter" onPointerDown={resize} />
-          <BoardPane snapshot={snapshot} roles={roles} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />
+          <BoardPane snapshot={snapshot} roles={members} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />
         </>
       ) : (
         <main className="welcome">

@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowUp, Bug, Check, DraftingCompass, FileText, Info, ListChecks, type LucideIcon, OctagonAlert, Rocket, Scale, ShieldAlert, Square, Undo2, Wrench, X
+  ArrowUp, Bug, Check, DraftingCompass, FileText, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, Undo2, Wrench, X
 } from 'lucide-react'
-import type { Agent, Approval, DocumentKind, Project, Role, Snapshot } from '../../shared/types.ts'
+import type { Agent, Approval, DocumentKind, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
+import { AgentFields, useAgentOptions } from './AgentFields.tsx'
 import { api } from './api.ts'
+import { ACCEPT, prepare, Sent, Uploads } from './Attachments.tsx'
 import type { Panel } from './App.tsx'
 import { Markdown } from './Markdown.tsx'
 import { AgentMark, Elapsed, lastLine, PHASES, RoleAvatar } from './visuals.tsx'
@@ -31,7 +33,11 @@ interface Props {
 export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTeam }: Props) {
   const { conversation, messages, documents, approvals, activeRuns, tasks } = snapshot
   const [draft, setDraft] = useState('')
+  const [files, setFiles] = useState<Upload[]>([])
+  const [dropping, setDropping] = useState(false)
+  const { options, load } = useAgentOptions()
   const list = useRef<HTMLDivElement>(null)
+  const chooser = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const atEnd = useRef(true)
   const thinking = activeRuns.find((r) => r.purpose === 'plan')
@@ -53,16 +59,30 @@ export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTea
 
   const send = (): void => {
     const text = draft.trim()
-    if (!text) return
+    if (!text && !files.length) return
     atEnd.current = true
     void attempt(async () => {
-      await api.sendMessage(conversation.id, text)
+      await api.sendMessage(conversation.id, text, files)
       setDraft('')
+      setFiles([])
     })
+  }
+  const attach = (chosen: FileList): void => {
+    const list = [...chosen] // The input empties its own list when it is reset.
+    void attempt(async () => {
+      for (const file of list) {
+        const upload = await prepare(file)
+        setFiles((f) => [...f, upload])
+      }
+    })
+    input.current?.focus()
   }
 
   return (
-    <main className="chat">
+    <main className={`chat ${dropping ? 'dropping' : ''}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropping(true) } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
+      onDrop={(e) => { e.preventDefault(); setDropping(false); attach(e.dataTransfer.files) }}>
       <header className="bar drag">
         <div className="titles">
           <h1 className="ellipsis" title={project.path}>{conversation.title || 'New conversation'}</h1>
@@ -90,7 +110,7 @@ export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTea
         )}
         {messages.map((m, i) => {
           if (m.author === 'system') return <Notice key={m.id} text={m.text} />
-          if (m.author === 'user') return <article key={m.id} className="user">{m.text}</article>
+          if (m.author === 'user') return <article key={m.id} className="user"><Sent message={m} attempt={attempt} />{m.text && <p>{m.text}</p>}</article>
           return (
             <article key={m.id} className="orchestrator">
               {messages[i - 1]?.author === 'orchestrator' ? <span className="gutter" /> : <RoleAvatar role={orchestrator} size={28} />}
@@ -118,16 +138,34 @@ export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTea
           </section>
         )}
         <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
+          <Uploads files={files} onRemove={(file) => setFiles((f) => f.filter((x) => x !== file))} />
           <textarea ref={input} rows={1} value={draft} aria-label="Message to the orchestrator" placeholder="Message the orchestrator"
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => { if (e.clipboardData.files.length && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); attach(e.clipboardData.files) } }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
           <div className="row">
-            <button type="button" className="agent-chip" title="Change the orchestrator in Settings" onClick={onTeam}>
-              <AgentMark agent={agent} /><span className="ellipsis">{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</span>
+            <input ref={chooser} type="file" hidden multiple accept={ACCEPT} onChange={(e) => { attach(e.target.files!); e.target.value = '' }} />
+            <button type="button" className="icon" aria-label="Attach images or PDFs" title="Attach images or PDFs" onClick={() => chooser.current?.click()}><Paperclip size={16} /></button>
+            <button type="button" className="agent-chip" title="Change the model" popoverTarget="orchestrator-model">
+              <AgentMark agent={agent} /><span className="ellipsis">{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</span><ChevronDown size={13} />
             </button>
-            <button className="send" disabled={!draft.trim()} aria-label="Send" title="Send"><ArrowUp size={18} strokeWidth={2.4} /></button>
+            <button className="send" disabled={!draft.trim() && !files.length} aria-label="Send" title="Send"><ArrowUp size={18} strokeWidth={2.4} /></button>
           </div>
         </form>
+        {/* Outside the form, because Enter in the model filter would send the message. */}
+        {orchestrator && (
+          <section id="orchestrator-model" className="model-menu" popover="auto" aria-label="Model for this conversation"
+            onToggle={(e) => { if (e.newState === 'open') load(orchestrator.agentId) }}>
+            <h2>Model for this conversation</h2>
+            <AgentFields value={orchestrator} agents={agents} known={options[orchestrator.agentId]} onRetry={() => load(orchestrator.agentId, true)}
+              onPick={(choice) => { load(choice.agentId); void attempt(() => api.setOrchestrator(conversation.id, choice)) }} />
+            <p className="muted">Applies from your next message.</p>
+            <div className="row">
+              <button type="button" className="soft" onClick={onTeam}>Team settings</button>
+              {conversation.orchestrator && <button type="button" className="soft" onClick={() => attempt(() => api.setOrchestrator(conversation.id, null))}>Use the team's choice</button>}
+            </div>
+          </section>
+        )}
       </div>
     </main>
   )
