@@ -576,6 +576,7 @@ export class Engine {
     const existing = this.recorders.get(runId)
     if (existing) return existing
     let open: { id: number; kind: 'text' | 'thought'; text: string } | null = null
+    const { path } = this.store.projectOf(conversationId)
     const calls = new Map<string, { id: number; title: string; status: string | null }>()
     const record = (update: SessionUpdate): void => {
       if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
@@ -590,7 +591,7 @@ export class Engine {
         open = null
         const call = update as unknown as ToolCallInfo
         const known = calls.get(call.toolCallId)
-        const title = toolTitle(call) ?? known?.title ?? 'Tool'
+        const title = toolTitle(call, path) ?? known?.title ?? 'Tool'
         const status = call.status ?? known?.status ?? 'pending'
         if (known) this.store.updateRunItem(known.id, title, status)
         const id = known?.id ?? this.store.addRunItem(runId, 'tool', title, call.toolCallId, status)

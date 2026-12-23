@@ -111,8 +111,8 @@ function Appearance({ settings, change }: TabProps) {
           </label>
         ))}
         <div className="setting">
-          <span><strong>Chat text size</strong><small>Your messages and agent responses</small></span>
-          <Segments name="Chat text size" options={SIZES} value={settings.chatSize} onPick={(chatSize) => change({ chatSize })} />
+          <span><strong>Text size</strong><small>The chat, task details, and documents</small></span>
+          <Segments name="Text size" options={SIZES} value={settings.chatSize} onPick={(chatSize) => change({ chatSize })} />
         </div>
       </section>
     </>

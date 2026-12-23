@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import type { Attachment, PlanLimit, Usage } from '../shared/types.ts'
@@ -27,9 +28,16 @@ export interface ToolCallInfo {
 }
 
 /** The command when there is one, because agents give their shell calls vague titles. */
-export function toolTitle(call: ToolCallInfo): string | undefined {
-  const command = (call.rawInput as { command?: unknown } | undefined)?.command
-  return typeof command === 'string' && command ? command : call.title || undefined
+/** What a tool call does, in one line. Paths in the project are relative to it. */
+export function toolTitle(call: ToolCallInfo, cwd?: string): string | undefined {
+  const input = (call.rawInput ?? {}) as Record<string, unknown>
+  if (typeof input.command === 'string' && input.command) return input.command
+  let title = call.title
+  const path = input.file_path ?? input.filePath ?? input.path
+  // Command Code cuts off long paths, and OpenCode names only the tool.
+  if (title && typeof path === 'string' && (call.kind === 'read' || call.kind === 'edit') && !title.includes(basename(path)))
+    title = `${title[0].toUpperCase()}${title.slice(1).split(/[:\s]/)[0]} ${path}`
+  return (cwd ? title?.replaceAll(`${cwd}/`, '') : title) || undefined
 }
 
 export interface SessionUpdate {

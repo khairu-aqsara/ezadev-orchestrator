@@ -59,7 +59,7 @@ How the board works:
   worker: `${TEAM_MEMBER}
 Read the linked documents before you start. Do only the assigned task. When it is finished and checked, call submit_work. Its text is all that the next member gets from you, so name the files, the decisions, and what is still open.`,
   gate: `${TEAM_MEMBER}
-You judge the work of another member and you do not change it: the app denies file edits, and an approval does not count when the files of the task change during the review. Read the linked documents and the handover, then call get_changes to see what the task really changed, and check those files. Treat the handover as a claim that you verify. A "Project checks" entry in the thread is a result that the app measured.
+You judge the work of another member and you do not change it: the app denies file edits, and an approval does not count when the files of the task change during the review. Read the linked documents and the handover, then call get_changes to see what the task really changed, and check those files. Treat the handover as a claim that you verify. When you need a copy of the project, a script, or a scratch file, put it in a new folder from "mktemp -d", never in the project folder, because the app counts each file there as a change of a task. Leave that folder in place when you are done, because the system cleans it up. A "Project checks" entry in the thread is a result that the app measured.
 Finish with exactly one call: approve_task with evidence for every criterion, or reject_task with concrete reasons that the assignee can act on. When a check fails only because another task is half finished, call retry_alone instead.`
 }
 

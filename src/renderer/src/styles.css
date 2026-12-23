@@ -249,13 +249,18 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .panel { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--surface); animation: slide .2s ease-out; }
 @keyframes slide { from { opacity: 0; transform: translateX(18px); } }
 .panel .bar h1 { flex: 1; }
-.panel-body { flex: 1; overflow-y: auto; padding: 20px 22px 48px; user-select: text; }
-.panel-body > * { max-width: 780px; }
+/* A panel is wider than the chat, so its text is one step larger. */
+.panel-body { --small: calc(var(--chat-size) - 1px); flex: 1; overflow-y: auto; padding: 20px 24px 48px; user-select: text; font-size: calc(var(--chat-size) + 1px); line-height: 1.6; }
+.panel-body :is(.muted, .run-agent, .run-state, .run-tokens, .elapsed, .event time, .counts, .file-name, .markdown th, .usage th) { font-size: var(--small); }
+.panel-body :is(h3, .tabs button, .signoff-bar, .track small, .run-who) { font-size: var(--chat-size); }
+.panel-body .markdown { font-family: var(--agent-font); }
+.panel-body .tabs { flex-wrap: wrap; } .panel-body .run summary { flex-wrap: wrap; } .panel-body .run-who { flex-basis: 170px; }
+.panel-body .markdown h1 { font-size: 1.45em; } .panel-body .markdown h2 { font-size: 1.2em; } .panel-body .markdown h3 { font-size: 1.05em; }
+.panel-body .tool { max-height: 130px; padding: 7px 12px; } .panel-body :is(pre, code) { font-size: var(--small); } .panel-body .line code { font-size: inherit; } .panel-body .diff { font-size: var(--small); }
 .tabs { display: flex; gap: 4px; margin: 20px 0 16px; padding: 3px; width: fit-content; border-radius: 11px; background: var(--well); }
 .tabs button { height: 28px; border: 0; background: none; color: var(--muted); border-radius: 8px; }
 .tabs button[aria-selected='true'] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0002; }
 .plus { color: var(--green); } .minus { color: var(--red); } .plus, .minus { font-weight: 600; font-variant-numeric: tabular-nums; }
-.panel-body > .changes { max-width: 1100px; }
 .changes-sum { margin-bottom: 12px; color: var(--muted); }
 .file { margin-bottom: 12px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); content-visibility: auto; contain-intrinsic-size: auto 200px; }
 .file header { display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 12px; }
@@ -303,7 +308,7 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 @keyframes spin { to { transform: rotate(360deg); } }
 .tool { display: flex; gap: 9px; margin: 4px 0; padding: 6px 10px; border-radius: 9px; background: var(--well); color: var(--muted); overflow: hidden; max-height: 96px; }
 .tool svg { margin-top: 2px; } .tool code { color: var(--ink); overflow-wrap: anywhere; min-width: 0; } .tool.failed, .tool.failed code { color: var(--red); }
-.run .text, .run .thought { margin: 10px 2px; } .run .thought { color: var(--muted); font-size: 12.5px; }
+.run .text, .run .thought { margin: 10px 2px; } .run .thought { color: var(--muted); }
 .run-error { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 8px 11px; border-radius: 9px; color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); overflow-wrap: anywhere; }
 .run-error span { flex: 1; min-width: 0; }
 
