@@ -1,7 +1,7 @@
 import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react'
 import { Check, CornerDownRight, FileDiff, FileLock2, Gauge, ListChecks, MessageCircleQuestion, OctagonAlert, Pause, Play, Undo2 } from 'lucide-react'
 import { isSettled, isStarted, overlaps } from '../../shared/scope.ts'
-import type { Agent, Role, Snapshot, Task, TaskStatus } from '../../shared/types.ts'
+import type { Agent, Role, Snapshot, Task, TaskStatus, UsageRow } from '../../shared/types.ts'
 import { api } from './api.ts'
 import type { Panel } from './App.tsx'
 import { ChangesPanel, DocumentPanel, TaskPanel, UsagePanel } from './Panels.tsx'
@@ -26,6 +26,11 @@ interface Props {
   attempt(action: () => Promise<unknown>): Promise<void>
 }
 
+export function TokensButton({ usage, onPanel }: { usage: UsageRow[]; onPanel(panel: Panel): void }) {
+  const tokens = usage.reduce((n, u) => n + newTokens(u), 0)
+  return tokens > 0 && <button title="Tokens of this request, by member and model" onClick={() => onPanel({ type: 'usage' })}><Gauge size={14} />{short(tokens)} tokens</button>
+}
+
 export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: Props) {
   const { tasks, conversation } = snapshot
   const counted = tasks.filter((t) => t.status !== 'cancelled')
@@ -36,7 +41,6 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
   const signOff = (task: Task) => attempt(() => api.signOff(task.id))
   /** What a drop on a column does with the dragged task. Other columns take nothing. */
   const drops: Record<string, (task: Task) => unknown> = { done: signOff, rejected: setRejecting }
-  const tokens = snapshot.usage.reduce((n, u) => n + newTokens(u), 0)
 
   return (
     <aside className="board-pane">
@@ -49,18 +53,12 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
             </span>
           )}
         </div>
-        {tokens > 0 && <button title="Tokens of this request, by member and model" onClick={() => onPanel({ type: 'usage' })}><Gauge size={14} />{short(tokens)} tokens</button>}
+        <TokensButton usage={snapshot.usage} onPanel={onPanel} />
         {tasks.length > 0 && <button onClick={() => onPanel({ type: 'changes' })}><FileDiff size={14} />Changes</button>}
         {conversation.phase === 'running' && open && <button onClick={() => attempt(() => api.pauseWork(conversation.id))}><Pause size={14} />Pause</button>}
         {conversation.phase === 'paused' && open && <button className="primary" onClick={() => attempt(() => api.startWork(conversation.id))}><Play size={14} />Resume</button>}
       </header>
-      {tasks.length === 0 ? (
-        <div className="board-hint">
-          <span className="ghost-columns" aria-hidden><i /><i /><i /></span>
-          <h2>No tasks yet</h2>
-          <p>Tasks appear here when the orchestrator has a plan.</p>
-        </div>
-      ) : (
+      {tasks.length > 0 && (
         <>
           <TeamStrip snapshot={snapshot} roles={roles} onPanel={onPanel} />
           <div className="board">

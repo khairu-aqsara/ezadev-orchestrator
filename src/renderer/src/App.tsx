@@ -104,6 +104,9 @@ export function App() {
   // A conversation can have its own agent and model for the orchestrator.
   const members = roles.map((r) => (r.kind === 'orchestrator' ? { ...r, ...snapshot?.conversation.orchestrator } : r))
 
+  // An empty board says nothing. A document still opens beside the chat.
+  const solo = snapshot?.tasks.length === 0 && !panel
+
   return (
     <div className={`app ${sidebar ? '' : 'no-sidebar'}`} style={{ '--chat': `${chatWidth}px` } as React.CSSProperties}>
       <Sidebar
@@ -123,12 +126,12 @@ export function App() {
           <button className="icon" aria-label="Close" onClick={() => setError(null)}><X size={15} /></button>
         </div>
       )}
-      <div className={`stage ${snapshot && project ? 'split' : ''}`}>
+      <div className={`stage ${snapshot && project ? (solo ? 'solo' : 'split') : ''}`}>
       {snapshot && project ? (
         <>
-          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} roles={members} agents={agents} attempt={attempt} onPanel={setPanel} onTeam={team} />
-          <div className="splitter" onPointerDown={resize} />
-          <BoardPane snapshot={snapshot} roles={members} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />
+          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} onPanel={setPanel} onTeam={team} />
+          {!solo && <div className="splitter" onPointerDown={resize} />}
+          {!solo && <BoardPane snapshot={snapshot} roles={members} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />}
         </>
       ) : (
         <main className="welcome">

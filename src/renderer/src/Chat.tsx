@@ -4,6 +4,7 @@ import {
 } from 'lucide-react'
 import type { Agent, Approval, DocumentKind, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
+import { TokensButton } from './BoardPane.tsx'
 import { api } from './api.ts'
 import { ACCEPT, prepare, Sent, Uploads } from './Attachments.tsx'
 import type { Panel } from './App.tsx'
@@ -23,6 +24,8 @@ const STARTERS: { icon: LucideIcon; name: string; text: string }[] = [
 interface Props {
   snapshot: Snapshot
   project: Project
+  /** The board is hidden, so its header is too. */
+  solo: boolean
   roles: Role[]
   agents: Agent[]
   attempt(action: () => Promise<unknown>): Promise<void>
@@ -30,7 +33,7 @@ interface Props {
   onTeam(): void
 }
 
-export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTeam }: Props) {
+export function Chat({ snapshot, project, solo, roles, agents, attempt, onPanel, onTeam }: Props) {
   const { conversation, messages, documents, approvals, activeRuns, tasks } = snapshot
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<Upload[]>([])
@@ -93,6 +96,7 @@ export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTea
           const { name, icon: Icon } = DOCUMENTS[kind]
           return <button key={kind} className="soft" onClick={() => onPanel({ type: 'document', kind })}><Icon size={14} />{name}</button>
         })}
+        {solo && <TokensButton usage={snapshot.usage} onPanel={onPanel} />}
       </header>
 
       <div className="messages" ref={list}
