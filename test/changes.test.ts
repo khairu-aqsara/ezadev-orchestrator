@@ -1,3 +1,4 @@
+import { Instructions } from '../src/main/instructions.ts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -138,7 +139,7 @@ test('a gate gets the recorded changes of a task over MCP', async () => {
   write('old.txt', 'one\n2\n'); write('new.txt', 'x\n')
   await end(work)
   await begin(id) // The run of the gate itself.
-  const server = new BoardServer(new Board(store), changes, () => {})
+  const server = new BoardServer(new Board(store, new Instructions('resources/instructions', join(dir, 'instructions'))), changes, () => {})
   await server.listen()
   const { url } = server.register({ conversationId: conversation, roleId: 'reviewer', kind: 'gate', taskId: id })
   const call = async (args: object) => {

@@ -261,6 +261,7 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .live .shimmer { flex: 1; --behind: var(--raised); }
 .card-slot { position: relative; flex: none; min-width: 0; } .card-slot > .card { width: 100%; }
 .task-switch { position: absolute; top: 7px; right: 7px; } button.task-switch { width: 24px; height: 24px; background: color-mix(in srgb, var(--ink) 7%, transparent); } .card-slot:has(.task-switch) .card-top { padding-right: 24px; } .card-slot:has(span.task-switch) .card-top { padding-right: 58px; }
+.team-files { margin-top: 16px; } .team-file { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); } .team-file > div { flex: 1; min-width: 0; } .team-file .problem { color: var(--red); font-size: 12.5px; margin: 3px 0 0; }
 .track-row { display: flex; align-items: center; gap: 12px; min-height: 30px; } .track-row > .track { flex: 1; }
 .live + .live { margin-top: 3px; } .live .ellipsis { flex: 1; }
 .card-commands { flex-direction: column; align-items: stretch; gap: 4px; } .card-commands .state { display: flex; align-items: center; gap: 7px; } .card-commands .state time { margin-left: auto; } .card-commands.waiting .state { color: var(--violet); font-weight: 550; }

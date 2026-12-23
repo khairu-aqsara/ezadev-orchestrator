@@ -1,6 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import type { Agent, AgentChoice, Role } from '../../shared/types.ts'
+import type { Agent, AgentChoice, InstructionFile, Role } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
 import { api } from './api.ts'
 import { AgentMark, RoleAvatar } from './visuals.tsx'
@@ -18,6 +18,40 @@ interface Props {
   agents: Agent[]
   onChange(roles: Role[]): void
   attempt(action: () => Promise<unknown>): Promise<void>
+}
+
+const FILES: Record<string, string> = {
+  shared: 'Everyone', orchestrator: 'Orchestrator', members: 'All members', worker: 'Members who do the work', gate: 'Members who approve or reject',
+  tools: 'Use of tools', messages: 'Messages during the work'
+}
+
+/** The Markdown files that hold for more than one role. */
+function TeamInstructions({ attempt }: Pick<Props, 'attempt'>) {
+  const [files, setFiles] = useState<InstructionFile[]>([])
+  const load = () => attempt(async () => setFiles(await api.instructionFiles()))
+  useEffect(() => {
+    void load()
+    // The user comes back from the editor.
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [])
+  return (
+    <section className="role team-files">
+      <h2>Instructions for the team</h2>
+      <p className="muted">Markdown files. Open one to change it. A change counts from the next start of an agent.</p>
+      {files.map((f) => (
+        <div key={f.name} className="team-file">
+          <div>
+            <b>{FILES[f.name] ?? f.name}</b> <code>{f.name}.md</code>
+            {f.problem && <p className="problem">The app uses the default. {f.problem}</p>}
+          </div>
+          <span className="muted">{f.own ? 'Your version' : 'Default'}</span>
+          {f.own && <button onClick={() => confirm(`Delete your version of ${f.name}.md and use the default?`) && attempt(async () => { await api.resetInstructions(f.name); await load() })}>Use the default</button>}
+          <button onClick={() => attempt(async () => { await api.editInstructions(f.name); await load() })}>Open</button>
+        </div>
+      ))}
+    </section>
+  )
 }
 
 export function Team({ roles, agents, onChange, attempt }: Props) {
@@ -110,6 +144,7 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
           )
         })}
         </div>
+        <TeamInstructions attempt={attempt} />
       </div>
     </main>
   )

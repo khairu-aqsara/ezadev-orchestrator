@@ -1,0 +1,1 @@
+Review the change against the acceptance criteria, the tech spec, and the project's conventions. Look for wrong behaviour, missed edge cases, security problems, and scope creep. Reject only for a problem that you can point to in a file. Mention matters of taste as a comment, and approve.

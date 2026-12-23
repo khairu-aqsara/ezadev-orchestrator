@@ -13,7 +13,8 @@ import { type Attention, Engine } from './engine.ts'
 import { installedFonts } from './fonts.ts'
 import { BoardServer } from './mcp.ts'
 import { decide } from './policy.ts'
-import { DEFAULT_ROLES, renewed } from './team.ts'
+import { Instructions } from './instructions.ts'
+import { DEFAULT_ROLES } from './team.ts'
 import { Terminals } from './terminals.ts'
 
 // Lets a test run use its own data folder.
@@ -102,7 +103,8 @@ async function start(): Promise<void> {
   mkdirSync(data, { recursive: true })
   const store = new Store(join(data, 'orchestrator.db'))
   store.recoverInterrupted()
-  const board = new Board(store)
+  const instructions = new Instructions(join(app.getAppPath(), 'resources/instructions'), join(data, 'instructions'))
+  const board = new Board(store, instructions)
 
   const pendingChanges = new Set<number>()
   const changed = (conversationId: number): void => {
@@ -127,13 +129,17 @@ async function start(): Promise<void> {
   const attachments = new Attachments(join(data, 'attachments'))
   const agents = new LocalAgents({
     env, boardServer, probeDir: join(data, 'probe'), settings: () => store.settings(),
-    pluginPath: join(app.getAppPath(), 'resources/opencode-plugin'),
+    instructions, pluginPath: join(app.getAppPath(), 'resources/opencode-plugin'),
     adapterPath: join(app.getAppPath(), 'node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js')
   })
   if (store.roles().length === 0)
     for (const role of DEFAULT_ROLES)
-      store.saveRole({ ...role, agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, extra: [], backup: null })
-  for (const role of store.roles().map(renewed)) if (role) store.saveRole(role)
+      store.saveRole({ ...role, instructions: '', agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, extra: [], backup: null })
+  // Earlier versions kept the text of a role in the database.
+  for (const role of store.roles()) if (role.instructions) {
+    instructions.saveRole(role.id, role.instructions)
+    store.saveRole({ ...role, instructions: '' })
+  }
 
   const approvals = new Map<string, Approval & { answer(allow: boolean): void }>()
   engine = new Engine(store, board, agents, changes, {
@@ -259,9 +265,10 @@ async function start(): Promise<void> {
       store.setCached(key, options)
       return options
     },
-    roles: async () => store.roles(),
+    roles: async () => store.roles().map((r) => ({ ...r, instructions: instructions.read(`roles/${r.id}`) })),
     async saveRole(role) {
-      store.saveRole(role)
+      instructions.saveRole(role.id, role.instructions)
+      store.saveRole({ ...role, instructions: '' })
       settingsChanged()
     },
     async removeRole(id) {
@@ -269,8 +276,15 @@ async function start(): Promise<void> {
         .some((t) => (t.roleId === id || t.gates.includes(id)) && t.status !== 'done' && t.status !== 'cancelled')
       if (used) throw new Error('This role still has unfinished tasks.')
       store.removeRole(id)
+      if (!store.role(id)) instructions.reset(`roles/${id}`)
       settingsChanged()
     },
+    instructionFiles: async () => instructions.files(),
+    async editInstructions(name) {
+      const failure = await shell.openPath(instructions.edit(name))
+      if (failure) throw new Error(failure)
+    },
+    resetInstructions: async (name) => instructions.reset(name),
     changes: (id, taskId) => changes.list(id, taskId),
     async commit(id, paths, message) {
       const hash = await changes.commit(id, paths, message)

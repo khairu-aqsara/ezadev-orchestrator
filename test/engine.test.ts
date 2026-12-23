@@ -9,7 +9,8 @@ import type { ToolCallInfo } from '../src/main/acp.ts'
 import { overlaps } from '../src/shared/scope.ts'
 import { Engine, type AgentRunner, type OpenOptions } from '../src/main/engine.ts'
 import type { Limits } from '../src/main/watchdog.ts'
-import { DEFAULT_ROLES, renewed } from '../src/main/team.ts'
+import { Instructions } from '../src/main/instructions.ts'
+import { DEFAULT_ROLES } from '../src/main/team.ts'
 
 type Turn = (call: (tool: string, args?: object) => string, prompt: string, edit: (file: string) => Promise<boolean>, update?: OpenOptions['onUpdate']) => void | Promise<void>
 
@@ -64,7 +65,7 @@ const plan = (...tasks: object[]): Turn[] => [(c) => void c('create_tasks', { ta
 
 async function runPlan(...tasks: object[]): Promise<void> {
   script.orchestrator = [...plan(...tasks), ...(script.orchestrator ?? [])]
-  engine.userMessage(conversation, 'please build')
+  engine.userMessage(conversation, 'please build, so that it works and is tested')
   await vi.waitFor(() => expect(store.tasks(conversation)).toHaveLength(tasks.length))
   engine.userMessage(conversation, 'agreed')
 }
@@ -94,8 +95,8 @@ function start(limits?: Limits): void {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ezadev-'))
   store = new Store(':memory:')
-  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null })
-  board = new Board(store)
+  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, instructions: '', agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null })
+  board = new Board(store, new Instructions('resources/instructions', join(dir, 'instructions')))
   start()
   conversation = store.createConversation(store.addProject('p', dir).id)
   script = {}; opened = []; closeAgent = () => {}; failOpen = null; failAgent = null; touched = () => []; undone = []; snapshot = Promise.resolve(); accept = true; calls = []; files = []; check = () => true; permission = async () => true
@@ -187,12 +188,36 @@ test('dependencies order the work and pass the handover on', async () => {
   expect(brief).toContain('<handover task="T1" title="Schema">\nmade it')
 })
 
-test('the orchestrator cannot start a plan that the user has not seen', async () => {
-  let answer = ''
-  script = { orchestrator: [(c) => { c('create_tasks', { tasks: [task()] }); answer = c('start_work') }] }
-  engine.userMessage(conversation, 'go')
-  await vi.waitFor(() => expect(answer).toContain('has not seen this plan'))
-  expect(phase()).toBe('planning')
+test('the board takes only criteria that the user has answered to', async () => {
+  let early = '', late = '', rest = ''
+  const plan = { tasks: [task({ gates: [], acceptance_criteria: ['A reset mail arrives.', 'The new password works.'] })] }
+  script = { orchestrator: [
+    (c, _p, _e, u) => { u!(says('T1:\n1. A **reset mail** arrives\n2. The new password works')); early = c('create_tasks', plan) },
+    (c) => { late = c('create_tasks', plan); c('start_work'); rest = c('create_tasks', { tasks: [task({ acceptance_criteria: ['Registration works'] })] }) }
+  ], implementor: [submit] }
+  engine.userMessage(conversation, 'fix the password reset')
+  await vi.waitFor(() => expect(early).toContain('has not agreed to these acceptance criteria:\n- A reset mail arrives.'))
+  await vi.waitFor(() => expect(store.inbox(conversation)).toHaveLength(0))
+  expect(store.tasks(conversation)).toHaveLength(0)
+  engine.userMessage(conversation, 'yes')
+  await vi.waitFor(() => expect(rest).toContain('- Registration works'))
+  expect(late).toContain('Created:')
+  expect(store.tasks(conversation)).toHaveLength(1)
+})
+
+test('a gate gets the files of the change, and after its rejection only those of the fix', async () => {
+  const prompts: string[] = []
+  const look = (turn: Turn): Turn => (c, p, e) => { prompts.push(p); turn(c, p, e) }
+  script = { orchestrator: [() => {}], implementor: [submit, submit], reviewer: [look(reject), look(approve)], tester: [look(approve)] }
+  const changes = vi.spyOn(store, 'changes').mockImplementation(() => store.tasks(conversation).flatMap((t) => store.taskRuns(t.id))
+    .filter((r) => r.purpose === 'work').map((r, i) => ({ runId: r.id, taskId: r.taskId, base: '', end: '', head: null, paths: i ? ['reset.ts'] : ['reset.ts', 'mail.ts'] }) as never))
+  await runPlan(task({ gates: ['reviewer', 'tester'] }))
+  await vi.waitFor(() => expect(prompts).toHaveLength(3))
+  changes.mockRestore()
+  expect(prompts[0]).toContain('It changed these files:\nreset.ts\nmail.ts\n')
+  expect(prompts[1]).toContain('the assignee changed these files:\nreset.ts\n\n')
+  // The tester never saw the task, so it looks at the whole change.
+  expect(prompts[2]).toContain('It changed these files:\nreset.ts\nmail.ts\n')
 })
 
 test('a failed agent blocks its task and wakes the orchestrator', async () => {
@@ -293,6 +318,7 @@ test('the orchestrator stops a running task, changes it, and resumes it', async 
   await vi.waitFor(() => expect(script.implementor).toHaveLength(1))
   await settle()
   const lead: Actor = { conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }
+  store.addMessage(conversation, 'user', 'only check that cron works')
   const change = () => board.call(lead, 'update_task', { task: 'T1', acceptance_criteria: ['cron works'] })
   expect(change().text).toContain('stop_task first')
   board.call(lead, 'stop_task', { task: 'T1', reason: 'less scope' })
@@ -312,7 +338,7 @@ test('the orchestrator stops a running task, changes it, and resumes it', async 
 test('a new orchestrator agent receives the chat and the board', async () => {
   let intro = ''
   script = { orchestrator: [(c) => void c('create_tasks', { tasks: [task()] }), (_, p) => void (intro = p)] }
-  engine.userMessage(conversation, 'build a shop')
+  engine.userMessage(conversation, 'build a shop that works, tested')
   await vi.waitFor(() => expect(store.tasks(conversation)).toHaveLength(1))
   store.saveRole({ ...store.role('orchestrator')!, agentId: 'other' })
   engine.userMessage(conversation, 'continue')
@@ -654,14 +680,14 @@ test('each new failure gets its own second try', async () => {
   expect(runs()).toEqual(['failed', 'finished', 'finished', 'failed', 'finished', 'failed', 'finished'])
 })
 
-test('the orchestrator gets a second try with the same message, and still cannot skip the approval', async () => {
+test('the orchestrator gets a second try with the same message, and still needs an answer to its criteria', async () => {
   let second = '', answer = ''
   script = { orchestrator: [
     (c) => { c('create_tasks', { tasks: [task()] }); throw new Error('crash') },
-    (c, p) => { second = p; answer = c('start_work') }
+    (c, p) => { second = p; answer = c('create_tasks', { tasks: [task({ acceptance_criteria: ['new'] })] }) }
   ] }
-  engine.userMessage(conversation, 'build a shop')
-  await vi.waitFor(() => expect(answer).toContain('has not seen this plan'))
+  engine.userMessage(conversation, 'build a shop that works, tested')
+  await vi.waitFor(() => expect(answer).toContain('has not agreed'))
   expect(second).toContain('stopped your last turn: crash')
   expect(second).toContain('build a shop')
   await vi.waitFor(() => expect(store.inbox(conversation)).toHaveLength(0))
@@ -1058,14 +1084,6 @@ test('the cost of an old session starts at its next report, and a restarted coun
   expect(cost()).toBe(0.5)
   store.addCost(run, 'old', 0.25, true)
   expect(cost()).toBe(0.75)
-})
-
-test('a new default text replaces an earlier default, but never a text of the user', () => {
-  const old = 'Implement the assigned task in the smallest change that meets the criteria. Reuse existing code and follow the nearest example. Run the build, type check, and relevant tests before you submit.'
-  const role = { ...store.role('implementor')!, instructions: old, model: 'x' }
-  expect(renewed(role)).toEqual({ ...role, instructions: DEFAULT_ROLES.find((r) => r.id === 'implementor')!.instructions })
-  expect(renewed({ ...role, instructions: old + ' Use tabs.' })).toBeNull()
-  expect(renewed(renewed(role)!)).toBeNull()
 })
 
 test('the assignee leaves the proof to the tester only when the task has one', async () => {

@@ -1,0 +1,2 @@
+Understand the request before you plan it. For an existing project, first search the project journal as your main instructions describe, then look at the relevant code. Ask the user short, concrete questions until goal, scope, and constraints are clear. Name the weakest assumption in the request.
+Then save a PRD and a tech spec, and split the work into tasks in SDLC order: analysis, design, database, implementation, testing. Leave out a stage that the request does not need. A small fix can be one task.

@@ -6,7 +6,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 ## Requirements
 1. The user chooses the agent, model, and effort for each role. Supported: Claude Code with all its profiles, OpenCode, Command Code.
 2. The window has three sections: sidebar (menu, projects, conversations), orchestrator chat, and kanban board.
-3. The orchestrator clarifies the request, writes a PRD and a tech spec, and creates the tasks. Work starts only after the user approves.
+3. The orchestrator clarifies the request, writes a PRD and a tech spec, and creates the tasks. It first shows the acceptance criteria in the chat, and the app refuses criteria that the user has not answered to. A task has one to three, only about the request.
 4. A gate (reviewer, tester) approves or rejects a task. A rejected task returns to its assignee with the reasons.
 5. Members can be different agents and still share context through the board.
 6. The user follows each member live, sees which agent and model do each run, and cannot chat with members.
@@ -30,7 +30,8 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 24. A right sidebar shows the git state of the project (branch, distance to the remote branch, uncommitted files, latest commits) and a terminal in the project folder. The user collapses each part or hides the sidebar. The message field shows the branch.
 25. The user stops one task while the others go on, and resumes it later. It keeps its files, its agent, and its session.
 26. The orchestrator controls the members who work. It interrupts one with a new instruction, and it stops, changes, resumes, or cancels a started task.
-27. The team tests each thing once. The app runs the check commands, the tester proves the criteria, and the assignee tries its change once. Without a tester, the assignee proves the criteria.
+27. The team tests each thing once. The app runs the check commands, the tester proves the criteria, and the assignee tries its change once. Without a tester, the assignee proves the criteria. A gate checks only the change and the code that uses it, and after a rejection only the fix.
+28. All instructions for agents are Markdown files. The user can replace each one, and an update of the app keeps that version.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

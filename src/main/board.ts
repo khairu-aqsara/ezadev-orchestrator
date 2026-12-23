@@ -5,6 +5,7 @@ import { isStarted } from '../shared/scope.ts'
 import type { CodeIndex, Conversation, DocumentKind, Role, Task } from '../shared/types.ts'
 import type { CheckResult } from './checks.ts'
 import type { Store } from './db.ts'
+import type { Instructions } from './instructions.ts'
 import { searchesCode, type ToolUse, usesCodeGraph } from './guard.ts'
 import { isRiskyCommand } from './policy.ts'
 
@@ -41,17 +42,24 @@ const CHECKS = 'Project checks'
 /** The rules of the board. Agents reach it through MCP tools, the user through the app. */
 export class Board {
   private store: Store
-  /** Conversations whose first plan changed in the current orchestrator turn. The user has not seen it yet. */
-  private unseenPlans = new Set<number>()
+  readonly texts: Instructions
   /** Stops the member that works on a task. The engine sets it. */
   interrupt: (taskId: number) => void = () => {}
 
-  constructor(store: Store) {
+  constructor(store: Store, texts: Instructions) {
     this.store = store
+    this.texts = texts
   }
 
-  beginOrchestratorTurn(conversationId: number, hasUserMessage: boolean): void {
-    if (hasUserMessage) this.unseenPlans.delete(conversationId)
+  /** The user answers after the orchestrator showed the criteria. A text alone does not make an agent ask. */
+  private requireAgreement(conversationId: number, criteria: string[]): void {
+    const plain = (text: string): string => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
+    const messages = this.store.messages(conversationId)
+    const answer = messages.findLastIndex((m) => m.author === 'user')
+    const seen = plain(messages.slice(0, answer + 1).filter((m) => m.author !== 'system').map((m) => m.text).join('\n'))
+    const unseen = criteria.filter((c) => !seen.includes(plain(c)))
+    if (unseen.length)
+      throw new BoardError(`The user has not agreed to these acceptance criteria:\n${unseen.map((c) => `- ${c}`).join('\n')}\nShow the criteria of each task in the chat word for word, ask whether the user agrees, and end your turn. Repeat this call after the answer.`)
   }
 
   codeIndex(conversationId: number): CodeIndex {
@@ -134,7 +142,6 @@ export class Board {
   startWork(conversationId: number): void {
     const open = this.store.tasks(conversationId).some((t) => t.status !== 'done' && t.status !== 'cancelled')
     if (!open) throw new BoardError('The board has no open tasks.')
-    this.unseenPlans.delete(conversationId)
     // During the pause another request may have taken the files, so started tasks have to line up again.
     for (const t of this.store.tasks(conversationId)) if (isStarted(t)) this.store.updateTask(t.id, { parked: true })
     this.store.updateConversation(conversationId, { phase: 'running' })
@@ -153,22 +160,22 @@ export class Board {
     const stuck = rejections % REJECTION_LIMIT === 0
     this.store.updateTask(task.id, {
       status: stuck ? 'blocked' : 'rejected', rejections, gateIndex: 0, exclusive: false, unchecked: false,
-      pendingNote: `${actorName} rejected your work on ${label(task)}. Fix these points, check the result, and call submit_work again:\n${reasons}`
+      pendingNote: this.texts.message('rejected', { who: actorName, task: label(task), reasons })
     })
     if (stuck)
       this.store.pushInbox(task.conversationId, 'board',
-        `${label(task)} "${task.title}" was rejected ${rejections} times, so the app stopped it. Latest reasons:\n${reasons}\nFind the cause. Then call unblock_task with guidance, or ask the user.`)
+        this.texts.message('rejected-too-often', { task: label(task), title: task.title, count: rejections, reasons }))
     this.store.addMessage(task.conversationId, 'system',
       stuck ? `${label(task)} was rejected ${rejections} times and is on hold. The orchestrator looks for the cause.`
         : `${actorName} rejected ${label(task)}. It goes back to the assignee.`)
-    return stuck ? 'Recorded. The orchestrator takes over. End your turn.' : 'Recorded. The assignee gets your reasons. End your turn.'
+    return this.texts.message(stuck ? 'rejection-to-orchestrator' : 'rejection-recorded')
   }
 
   /** Records the result of the project's checks after a handover. A failure goes back to the assignee, and no gate has to run. */
   finishChecks(task: Task, results: (CheckResult & { command: string })[]): void {
     const failed = results.filter((r) => !r.ok)
     if (failed.length) {
-      this.reject(task, CHECKS, `${failed.map((r) => `\`${r.command}\` failed:\n\`\`\`\n${r.output || 'No output.'}\n\`\`\``).join('\n')}\nIf your task did not cause this, call ask_orchestrator.`)
+      this.reject(task, CHECKS, `${failed.map((r) => `\`${r.command}\` failed:\n\`\`\`\n${r.output || 'No output.'}\n\`\`\``).join('\n')}\n${this.texts.message('check-failed')}`)
       return
     }
     if (results.length) this.store.addEvent(task.id, CHECKS, 'system', `Passed after the handover:\n${results.map((r) => `- \`${r.command}\` (${r.seconds} s)`).join('\n')}`)
@@ -184,7 +191,7 @@ export class Board {
     this.store.updateTask(task.id, {
       status: 'in_review', gateIndex: 0, exclusive: false, unchecked: task.runChecks && !!this.store.projectOf(task.conversationId).checks?.length
     })
-    if (again) this.block(task, `${what} This happened for the second time. Find out what changes these files. If a test command does it, tell the gate in the description to leave that command out.`)
+    if (again) this.block(task, `${what} ${this.texts.message('review-disturbed-again')}`)
     else this.store.addEvent(task.id, 'system', 'system', `${what} The review starts again.`)
   }
 
@@ -205,7 +212,7 @@ export class Board {
       this.store.addEvent(task.id, 'User', 'rejected', text)
       this.store.updateTask(task.id, {
         status: 'rejected', gateIndex: 0, exclusive: false, parked: true,
-        pendingNote: `The user looked at your work on ${label(task)} and asks for changes. Do them, check the result, and call submit_work again:\n${text}`
+        pendingNote: this.texts.message('sent-back-by-user', { task: label(task), comment: text })
       })
       this.store.addMessage(conversationId, 'system', `You rejected ${label(task)}. It goes back to the assignee.`)
     }
@@ -217,7 +224,7 @@ export class Board {
     this.store.addEvent(task.id, 'system', 'system', reason)
     this.store.updateTask(task.id, { status: 'blocked' })
     this.store.pushInbox(task.conversationId, 'board',
-      `${label(task)} "${task.title}" is blocked: ${reason}\nCall unblock_task to try again with guidance, change the task, or ask the user.`)
+      this.texts.message('blocked', { task: label(task), title: task.title, reason }))
     this.store.addMessage(task.conversationId, 'system', `${label(task)} is blocked: ${reason}`)
   }
 
@@ -386,7 +393,7 @@ export class Board {
           title: z.string().min(1).describe('Short and specific, at most 8 words'),
           role: z.string().describe('Role id of the assignee, for example implementor'),
           description: z.string().min(1).describe('Complete instructions. The assignee does not see the chat.'),
-          acceptance_criteria: z.array(z.string().min(1)).min(1).describe('Testable statements'),
+          acceptance_criteria: z.array(z.string().min(1)).min(1).describe('One to three testable statements that the user agreed to in the chat, word for word'),
           gates: z.array(z.string()).describe('Role ids that must approve, in order. Empty for none.'),
           depends_on: z.array(z.string()).describe('Task ids, for example ["T1"]'),
           files: z.array(z.string()).describe('Every file or folder, relative to the project, that the task creates or changes. Empty when unknown, and then the task runs alone.'),
@@ -397,6 +404,7 @@ export class Board {
         if (this.codeIndex(a.conversationId) === 'missing')
           throw new BoardError('This project has no CodeGraph index, and the user requires CodeGraph. Ask the user whether to create it, and end your turn. After a yes, run: codegraph init -y --local-only. After a no, call skip_index.')
         this.requireCodeGraph(a)
+        this.requireAgreement(a.conversationId, tasks.flatMap((t: { acceptance_criteria: string[] }) => t.acceptance_criteria))
         const created: Task[] = []
         for (const t of tasks) {
           this.checkRoles(t.role, t.gates)
@@ -410,8 +418,7 @@ export class Board {
         const list = created.map((t) => `${label(t)} ${t.title}`).join('\n')
         if (phase === 'running') return `Created and queued:\n${list}`
         if (phase === 'finished') this.store.updateConversation(a.conversationId, { phase: 'planning' })
-        this.unseenPlans.add(a.conversationId)
-        return `Created:\n${list}\nSummarise the plan for the user and ask for approval. Call start_work after the user agrees.`
+        return this.texts.message('plan-created', { tasks: list })
       }
     },
     {
@@ -426,6 +433,7 @@ export class Board {
         const task = this.find(a, args.task)
         if (!['todo', 'blocked', 'needs_discussion', 'rejected'].includes(task.status) && !task.held)
           throw new BoardError(`${label(task)} is "${task.status}" and cannot change now. If it runs, call stop_task first.`)
+        this.requireAgreement(a.conversationId, (args.acceptance_criteria ?? []).filter((c: string) => !task.criteria.includes(c)))
         const roleId = args.role ?? task.roleId
         const gates = args.gates ?? task.gates
         this.checkRoles(roleId, gates)
@@ -461,7 +469,7 @@ export class Board {
           throw new BoardError(`Nobody works on ${label(task)}, because it is "${task.status}". Use update_task, answer_question, unblock_task, or reopen_task.`)
         this.store.addEvent(task.id, this.actorName(a), 'answer', instruction)
         this.store.updateTask(task.id, {
-          pendingNote: [task.pendingNote, `New instruction from the orchestrator. It comes before everything that you were told earlier:\n${instruction}`].filter(Boolean).join('\n\n')
+          pendingNote: [task.pendingNote, this.texts.message('new-instruction', { instruction })].filter(Boolean).join('\n\n')
         })
         if (!task.held) this.interrupt(task.id)
         return `The member of ${label(task)} gets this as its next message${task.held ? ' after resume_task' : ''}.`
@@ -497,10 +505,8 @@ export class Board {
       description: 'Let the team start on the board. Call it only after the user approved the plan.',
       schema: {},
       handle: (a) => {
-        if (this.unseenPlans.has(a.conversationId))
-          throw new BoardError('The user has not seen this plan yet. Summarise it, ask for approval, and end your turn.')
         this.startWork(a.conversationId)
-        return 'The team starts now. End your turn. The app wakes you when it needs you.'
+        return this.texts.message('work-started')
       }
     },
     {
@@ -512,7 +518,7 @@ export class Board {
         if (task.status !== 'needs_discussion') throw new BoardError(`${label(task)} has no open question.`)
         this.store.addEvent(task.id, this.actorName(a), 'answer', answer)
         this.store.updateTask(task.id, {
-          status: this.resumeStatus(task), pendingNote: `The orchestrator answered your question:\n${answer}`
+          status: this.resumeStatus(task), pendingNote: this.texts.message('question-answered', { answer })
         })
         return `${label(task)} continues.`
       }
@@ -527,7 +533,7 @@ export class Board {
         this.store.addEvent(task.id, this.actorName(a), 'answer', guidance)
         this.store.updateTask(task.id, {
           status: this.resumeStatus(task),
-          pendingNote: [task.pendingNote, `Guidance from the orchestrator:\n${guidance}`].filter(Boolean).join('\n\n')
+          pendingNote: [task.pendingNote, this.texts.message('guidance', { guidance })].filter(Boolean).join('\n\n')
         })
         return `${label(task)} continues.`
       }
@@ -566,7 +572,7 @@ export class Board {
         this.store.updateTask(task.id, {
           status: task.gates.length || unchecked ? 'in_review' : 'signoff', unchecked, gateIndex: 0, exclusive: false, pendingNote: null
         })
-        return 'Recorded. End your turn.'
+        return this.texts.message('recorded')
       }
     },
     {
@@ -578,8 +584,8 @@ export class Board {
         if (task.status !== 'in_progress' && task.status !== 'in_review') throw new BoardError(`${label(task)} is "${task.status}" now. End your turn.`)
         this.store.addEvent(task.id, this.actorName(a), 'question', question)
         this.store.updateTask(task.id, { status: 'needs_discussion' })
-        this.store.pushInbox(a.conversationId, 'board', `${this.actorName(a)} asks about ${label(task)} "${task.title}":\n${question}`)
-        return 'Sent. End your turn now. The answer arrives in your next message.'
+        this.store.pushInbox(a.conversationId, 'board', this.texts.message('member-asks', { who: this.actorName(a), task: label(task), title: task.title, question }))
+        return this.texts.message('question-sent')
       }
     },
     {
@@ -601,7 +607,7 @@ export class Board {
           evidence.map((e: { criterion: number; proof: string }) => `${e.criterion}. ${e.proof}`).join('\n'))
         const next = task.gateIndex + 1
         this.store.updateTask(task.id, { gateIndex: next, exclusive: false, status: next < task.gates.length ? 'in_review' : 'signoff', pendingNote: null })
-        return 'Recorded. End your turn.'
+        return this.texts.message('recorded')
       }
     },
     {
@@ -613,7 +619,7 @@ export class Board {
         if (task.exclusive) throw new BoardError('No other task runs now. Approve or reject.')
         this.store.addEvent(task.id, this.actorName(a), 'comment', `Checks again when no other task runs: ${reason}`)
         this.store.updateTask(task.id, { exclusive: true })
-        return 'Recorded. End your turn.'
+        return this.texts.message('recorded')
       }
     },
     {

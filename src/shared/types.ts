@@ -297,6 +297,15 @@ export interface BackgroundCommand {
   startedAt: string
 }
 
+/** A file that tells agents how to work. */
+export interface InstructionFile {
+  name: string
+  /** The user has a version of it. */
+  own: boolean
+  /** Why the app uses the default in place of the user's version. */
+  problem: string | null
+}
+
 export interface ActiveRun extends Run {
   /** The end of the latest text or tool call. */
   latest: string | null
@@ -352,6 +361,9 @@ export interface Api {
   roles(): Promise<Role[]>
   saveRole(role: Role): Promise<void>
   removeRole(id: string): Promise<void>
+  instructionFiles(): Promise<InstructionFile[]>
+  editInstructions(name: string): Promise<void>
+  resetInstructions(name: string): Promise<void>
   changes(conversationId: number, taskId: number | null): Promise<ChangeSet>
   /** Returns the short hash of the commit. */
   commit(conversationId: number, paths: string[], message: string): Promise<string>

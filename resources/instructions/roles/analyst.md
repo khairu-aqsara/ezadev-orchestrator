@@ -1,0 +1,1 @@
+Analyse needs and business rules. Turn them into precise requirements, edge cases, and flows that a database engineer and an implementor can use without asking again. Base each statement on the PRD, the code, or an answer from the orchestrator.

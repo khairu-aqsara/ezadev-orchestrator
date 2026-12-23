@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import { type Actor, Board } from '../src/main/board.ts'
 import { Store } from '../src/main/db.ts'
 import { searchesCode, usesCodeGraph } from '../src/main/guard.ts'
+import { Instructions } from '../src/main/instructions.ts'
 import { DEFAULT_ROLES } from '../src/main/team.ts'
 
 const shell = (command: string) => ({ tool: 'Bash', input: { command } })
@@ -38,9 +39,10 @@ const work = { summary: 's', files: [], verification: 'v', open_points: '' }
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ezadev-'))
   store = new Store(':memory:')
-  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null })
-  board = new Board(store)
+  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, instructions: '', agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null })
+  board = new Board(store, new Instructions('resources/instructions', join(dir, 'instructions')))
   conversation = store.createConversation(store.addProject('p', dir).id)
+  store.addMessage(conversation, 'user', 'criterion: c')
   store.saveSettings({ ...store.settings(), codegraph: true })
 })
 afterEach(() => rmSync(dir, { recursive: true }))

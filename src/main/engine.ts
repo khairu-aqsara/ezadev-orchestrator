@@ -67,15 +67,10 @@ const DOCUMENT = /^docs\/.+\.md$/i
 /** Rejections that the orchestrator reads at the end of a request, to learn from them. */
 const SHOWN_REJECTIONS = 10
 const SHOWN_REASON = 400
+/** Files that a gate reads in its first message. get_changes has them all. */
+const SHOWN_FILES = 40
 /** A usage limit lasts for hours, but a crash does not, so an agent that failed gets another chance after this time. */
 const REST_MS = 10 * 60_000
-
-/** The path also serves a member that gets it in a task, and an agent that ignores a PDF inside the message. */
-function withFiles({ text, attachments }: { text: string; attachments: Attachment[] }): string {
-  if (!attachments.length) return text
-  return `${text}\n\n<attachments>\nThe user attached these files. Read a file before you say anything about its content. Members do not see this chat, so put the path of a file in the task that needs it.\n${
-    attachments.map((a) => a.path).join('\n')}\n</attachments>`.trim()
-}
 
 interface ActiveTask {
   projectId: number
@@ -289,8 +284,7 @@ export class Engine {
   private neighbours(taskId: number, projectId: number): string {
     const others = this.projectTasks(projectId).filter((t) => t.id !== taskId && this.activeTasks.has(t.id))
     if (!others.length) return ''
-    return `<running_now>\nOther members work in this folder at the same moment. The app refuses edits of their files.\n${
-      others.map((t) => `${t.title}: ${t.files.join(', ')}`).join('\n')}\n</running_now>`
+    return `<running_now>\n${this.board.texts.message('others-work-now', { tasks: others.map((t) => `${t.title}: ${t.files.join(', ')}`).join('\n') })}\n</running_now>`
   }
 
   private finishIfDone(conversationId: number): void {
@@ -303,10 +297,12 @@ export class Engine {
       .filter((e) => e.actor === 'User' && e.type === 'rejected' && e.createdAt > reported).map((e) => `T${t.seq}:\n${e.body}`))
     const rejections = tasks.flatMap((t) => this.store.events(t.id).filter((e) => e.type === 'rejected' && e.actor !== 'User' && e.createdAt > reported)
       .map((e) => `T${t.seq}, ${e.actor}: ${e.body.length > SHOWN_REASON ? `${e.body.slice(0, SHOWN_REASON)}…` : e.body}`)).slice(-SHOWN_REJECTIONS)
-    this.store.pushInbox(conversationId, 'board', (asked.length
-      ? `The user looked at the result and sent tasks back with these comments. The assignees have worked on them:\n${asked.join('\n')}\n\n` : '') +
-      'All tasks are finished. Check the result against the PRD. If something is missing, tell the user and create follow-up tasks. Otherwise close the request with a short summary.' +
-      (rejections.length ? `\n\nThese rejections happened on the way. When one shows a fact about the project that a later request needs, call add_lesson.\n${rejections.join('\n')}` : ''))
+    const { texts } = this.board
+    this.store.pushInbox(conversationId, 'board', [
+      asked.length && texts.message('work-sent-back', { comments: asked.join('\n') }),
+      texts.message('all-finished'),
+      rejections.length && texts.message('learn-from-rejections', { rejections: rejections.join('\n') })
+    ].filter(Boolean).join('\n\n'))
     this.hooks.changed(conversationId)
   }
 
@@ -472,17 +468,18 @@ export class Engine {
     if (!review) this.store.updateTask(task.id, { sessionId: handle.sessionId, sessionAgent: role.agentId })
 
     const note = task.pendingNote
+    const { texts } = this.board
+    const name = `T${task.seq}`
     let prompt: string
-    if (handle.resumed) prompt = [this.newComments(task, role, runId), note ?? 'Your work was interrupted. Check the state of the files, finish the task, and call submit_work.'].filter(Boolean).join('\n\n')
+    if (handle.resumed) prompt = [this.newComments(task, role, runId), note ?? texts.message('interrupted')].filter(Boolean).join('\n\n')
     else {
       // Next to the criteria, because a rule that stands far from them gets lost.
-      const tested = task.gates.includes('tester') ? ' The tester proves the acceptance criteria after you, and the app runs the listed checks. So run neither: try one normal case of your change, then call submit_work.' : ''
-      const goal = review ? `Judge the work on T${task.seq}.` : `Do T${task.seq}.${tested}`
+      const goal = review ? this.judgement(task, role, runId) : texts.message(task.gates.includes('tester') ? 'do-task-with-tester' : 'do-task', { task: name })
       prompt = [this.board.brief(this.store.task(task.id)!), note, goal].filter(Boolean).join('\n\n')
     }
     const failure = this.retries.get(task.id)
-    const partly = !review && !handle.resumed ? ` Another session did a part of the work. Call get_changes for T${task.seq} to see it, and continue from there.` : ''
-    const warning = failure && `<last_run>\nThe app stopped the last run on this task: ${failure}\nCheck what is already done.${partly} If a command caused this, do not run it the same way again.\n</last_run>`
+    const partly = !review && !handle.resumed ? ` ${texts.message('partly-done', { task: name })}` : ''
+    const warning = failure && `<last_run>\n${texts.message('last-run-failed', { reason: failure, partly })}\n</last_run>`
     prompt = [warning, this.neighbours(task.id, active.projectId), prompt].filter(Boolean).join('\n\n')
     const waiting = review ? 'in_review' : 'in_progress'
     const closing = review ? 'approve_task or reject_task' : 'submit_work'
@@ -503,12 +500,12 @@ export class Engine {
         this.store.addEvent(task.id, 'system', 'system', `Waits until ${files.join(', ')} is free. Another task has it.`)
         this.store.updateTask(task.id, {
           parked: true, files: [...after.files, ...files],
-          pendingNote: [note, `Your edit of ${files.join(', ')} was refused because another task had it. It is free now. Read it again, because it can have changed. Then finish the task and call submit_work.`].filter(Boolean).join('\n\n')
+          pendingNote: [note, texts.message('edit-refused', { files: files.join(', ') })].filter(Boolean).join('\n\n')
         })
         return
       }
       if (outcome === 'ended') {
-        prompt = `<background>\nThese commands of yours ended:\n${awaited}\n</background>\n\nRead their output and finish the work. Then call ${closing} on the ezadev_board server.`
+        prompt = texts.message('commands-ended', { commands: awaited, call: closing })
         continue
       }
       if (nudges === MAX_NUDGES) {
@@ -519,8 +516,23 @@ export class Engine {
         return
       }
       nudges++
-      prompt = `${outcome === 'overdue' ? `<background>\nThese commands of yours still run after ${Math.round(this.limits.wait / 60_000)} minutes:\n${awaited}\nStop each one that does not end by itself, such as a server.\n</background>\n\n` : ''}The board has not received a call from you, so T${task.seq} is still open. If an action was denied, continue without it. Finish the work, then call ${closing} on the ezadev_board server. If you cannot continue, call ask_orchestrator.`
+      prompt = [
+        outcome === 'overdue' && texts.message('commands-still-run', { commands: awaited, minutes: Math.round(this.limits.wait / 60_000) }),
+        texts.message('no-call', { task: name, call: closing })
+      ].filter(Boolean).join('\n\n')
     }
+  }
+
+  /** Tells a gate what to look at: the change of the task, or only the last fix when it judged the task before. */
+  private judgement(task: Task, role: Role, runId: number): string {
+    const runs = this.store.taskRuns(task.id)
+    const before = runs.findLast((r) => r.id < runId && r.purpose === 'review' && r.roleId === role.id && r.status === 'finished')
+    const paths = new Map(this.store.changes(task.conversationId).map((c) => [c.runId, c.paths]))
+    const changed = (since: number): string[] => [...new Set(runs.filter((r) => r.purpose === 'work' && r.id > since).flatMap((r) => paths.get(r.id) ?? []))]
+    const fix = before ? changed(before.id) : []
+    const files = fix.length ? fix : changed(0)
+    const list = files.slice(0, SHOWN_FILES).join('\n') + (files.length > SHOWN_FILES ? `\n+${files.length - SHOWN_FILES}` : '')
+    return this.board.texts.message(fix.length ? 'judge-task-again' : 'judge-task', { task: `T${task.seq}`, files: list || task.files.join('\n') || '?' })
   }
 
   /** What others wrote on the task since the assignee last started. Its session does not have that. */
@@ -537,7 +549,7 @@ export class Engine {
     const role = this.withAgent(step, chosen)
     const cwd = this.store.projectOf(conversationId).path
     const inbox = this.store.inbox(conversationId)
-    const settings = JSON.stringify([role.agentId, role.model, role.effort, role.instructions])
+    const settings = JSON.stringify([role.agentId, role.model, role.effort, this.board.texts.system(role, 'ready', true)])
     const session: OrchestratorSession = this.orchestrators.get(conversationId) ??
       { handle: null, settings, busy: false, stopped: false, release() {}, watchdog: new Watchdog(this.limits), background: new Background(), lost: [], awake: false, endedAt: 0, failure: null, runId: 0, messageId: null, text: '' }
     this.orchestrators.set(conversationId, session)
@@ -551,8 +563,6 @@ export class Engine {
       session.settings = settings
     }
     const lastId = inbox.at(-1)!.id
-    // A second try has the same message, so the user has still not seen a plan that the first try made.
-    this.board.beginOrchestratorTurn(conversationId, session.failure === null && inbox.some((m) => m.source === 'user'))
     session.runId = this.store.startRun({
       conversationId, taskId: null, roleId: role.id, agentLabel: this.runner.label(role.agentId), model: role.model, purpose: 'plan'
     })
@@ -561,7 +571,7 @@ export class Engine {
     let failure: string | null = null
     try {
       const recorded = this.changes.begin(session.runId, conversationId)
-      const news = inbox.map((m) => (m.source === 'user' ? withFiles(m) : `<board_event>\n${m.text}\n</board_event>`)).join('\n\n')
+      const news = inbox.map((m) => (m.source === 'user' ? this.withFiles(m) : `<board_event>\n${m.text}\n</board_event>`)).join('\n\n')
       let prompt = news
       if (!session.handle) {
         const actor: Actor = { conversationId, roleId: role.id, kind: 'orchestrator', taskId: null }
@@ -581,9 +591,9 @@ export class Engine {
       if (session.handle.model) this.store.setRunModel(session.runId, session.handle.model)
       await Promise.race([recorded, stopped])
       if (session.failure !== null)
-        prompt = `<last_turn>\nThe app stopped your last turn: ${session.failure}\nThe message below is the same one. Call get_board and check what is already done before you repeat anything.\n</last_turn>\n\n${prompt}`
+        prompt = `<last_turn>\n${this.board.texts.message('last-turn-failed', { reason: session.failure })}\n</last_turn>\n\n${prompt}`
       if (session.lost.length)
-        prompt = `<background>\nThese commands of yours were stopped before their end:\n${session.lost.join('\n')}\n</background>\n\n${prompt}`
+        prompt = `<background>\n${this.board.texts.message('commands-stopped', { commands: session.lost.join('\n') })}\n</background>\n\n${prompt}`
       if (!session.stopped) {
         session.lost = []
         const { handle } = session
@@ -659,7 +669,6 @@ export class Engine {
     session.stopped = false
     session.messageId = null
     const over = new Promise<void>((r) => { session.release = r })
-    this.board.beginOrchestratorTurn(conversationId, false)
     session.runId = this.store.startRun({
       conversationId, taskId: null, roleId: role.id, agentLabel: this.runner.label(role.agentId), model: session.handle?.model || role.model, purpose: 'plan'
     })
@@ -721,11 +730,17 @@ export class Engine {
     if (title) this.hooks.attention(conversationId, { title, body: failure ?? reply })
   }
 
+  /** The path also serves a member that gets it in a task, and an agent that ignores a PDF inside the message. */
+  private withFiles({ text, attachments }: { text: string; attachments: Attachment[] }): string {
+    if (!attachments.length) return text
+    return `${text}\n\n<attachments>\n${this.board.texts.message('attachments', { files: attachments.map((a) => a.path).join('\n') })}\n</attachments>`.trim()
+  }
+
   /** Context for an orchestrator session that knows nothing: a new request, or a switch to another agent. */
   private introduction(conversationId: number, inbox: InboxItem[]): string {
     const team = this.store.roles().filter((r) => r.kind !== 'orchestrator').map((r) => `${r.id} (${r.kind}): ${r.name}`).join('\n')
-    const pending = new Set(inbox.map(withFiles))
-    const history = this.store.messages(conversationId).map((m) => ({ author: m.author, text: withFiles(m) }))
+    const pending = new Set(inbox.map((m) => this.withFiles(m)))
+    const history = this.store.messages(conversationId).map((m) => ({ author: m.author, text: this.withFiles(m) }))
       .filter((m) => m.text && !pending.has(m.text)).slice(-HISTORY_MESSAGES)
     const { checks } = this.store.projectOf(conversationId)
     const parts = [`<team>\n${team}\n</team>`, `<project_checks>\n${checks ? checks.join('\n') || 'The user wants none.' : 'Not set yet.'}\n</project_checks>`]
@@ -886,7 +901,7 @@ export class Engine {
     }
     this.store.addEvent(taskId, 'User', 'system', `Undid this task. These files are as they were before it: ${files.join(', ')}`)
     this.store.addMessage(conversationId, 'system', `You undid T${seq}. ${files.length} ${files.length === 1 ? 'file is' : 'files are'} as before the task.`)
-    this.store.pushInbox(conversationId, 'board', `The user undid T${seq} "${task.title}". The app put these files back as they were before it: ${files.join(', ')}\nDo not do this work again unless the user asks. If other finished work needs it, tell the user in one or two sentences.`)
+    this.store.pushInbox(conversationId, 'board', this.board.texts.message('task-undone', { task: `T${seq}`, title: task.title, files: files.join(', ') }))
     this.hooks.changed(conversationId)
     this.tick()
   }

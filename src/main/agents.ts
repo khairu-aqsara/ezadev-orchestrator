@@ -8,7 +8,7 @@ import type { AgentHandle, AgentRunner, OpenOptions } from './engine.ts'
 import type { BoardServer } from './mcp.ts'
 import { usesCodeGraph } from './guard.ts'
 import { BOARD_SERVER } from './policy.ts'
-import { systemPrompt } from './team.ts'
+import type { Instructions } from './instructions.ts'
 import type { Agent, AgentOptions, Choice, Settings, Tools } from '../shared/types.ts'
 
 type Env = Record<string, string | undefined>
@@ -95,12 +95,14 @@ export class LocalAgents implements AgentRunner {
   private adapterPath: string
   private probeDir: string
   private pluginPath: string
+  private instructions: Instructions
   private settings: () => Pick<Settings, 'codegraph' | 'rtk'>
   /** The model that each agent uses when the user chose none. */
   private defaultModels = new Map<string, string | undefined>()
 
-  constructor(options: { env: Env; boardServer: BoardServer; adapterPath: string; probeDir: string; pluginPath: string; settings(): Pick<Settings, 'codegraph' | 'rtk'> }) {
+  constructor(options: { env: Env; boardServer: BoardServer; adapterPath: string; probeDir: string; pluginPath: string; instructions: Instructions; settings(): Pick<Settings, 'codegraph' | 'rtk'> }) {
     this.pluginPath = options.pluginPath
+    this.instructions = options.instructions
     this.settings = options.settings
     this.env = clean(options.env)
     this.boardServer = options.boardServer
@@ -198,7 +200,7 @@ export class LocalAgents implements AgentRunner {
     }
     try {
       await connection.initialize()
-      const role = systemPrompt(options.role, seat.codeIndex, rtk !== null)
+      const role = this.instructions.system(options.role, seat.codeIndex, rtk !== null)
       const hook = (matcher: string, command: string) => ({ matcher, hooks: [{ type: 'command', command, timeout: 10 }] })
       const hooks = [
         ...(codegraph ? [hook('', `curl -s -m 8 --data-binary @- ${guardUrl}`)] : []),

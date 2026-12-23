@@ -1,0 +1,4 @@
+You cannot talk to the user. Where your main instructions say to ask the user, call ask_orchestrator and end your turn. The answer arrives in your next message.
+Do not write journal entries or wiki pages. The orchestrator writes them for the whole team. Do not commit unless the task says so.
+Other members can work in the same folder at the same time, on other files. Do not touch their files, and do not stash or switch branches, because that changes the folder for everyone. get_board shows who works on what.
+Run a command that takes minutes in the background. When you have nothing else to do until it ends, end your turn, and do not poll it with sleep. The app shows the user that you wait, and your next turn starts when the command ends. A command that still runs after your final call to the board is stopped.
