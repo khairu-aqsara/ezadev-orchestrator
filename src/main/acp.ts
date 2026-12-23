@@ -26,6 +26,12 @@ export interface ToolCallInfo {
   content?: unknown[]
 }
 
+/** The command when there is one, because agents give their shell calls vague titles. */
+export function toolTitle(call: ToolCallInfo): string | undefined {
+  const command = (call.rawInput as { command?: unknown } | undefined)?.command
+  return typeof command === 'string' && command ? command : call.title || undefined
+}
+
 export interface SessionUpdate {
   sessionUpdate: string
   content?: { type: string; text?: string }

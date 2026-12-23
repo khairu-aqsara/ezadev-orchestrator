@@ -1,9 +1,10 @@
 import { isCovered, isStarted, overlaps } from '../shared/scope.ts'
-import type { SessionUpdate, ToolCallInfo } from './acp.ts'
+import { type SessionUpdate, type ToolCallInfo, toolTitle } from './acp.ts'
 import type { Actor, Board } from './board.ts'
 import type { CheckResult } from './checks.ts'
 import type { InboxItem, Store } from './db.ts'
 import { editedProjectFiles } from './policy.ts'
+import { LIMITS, type Limits, Watchdog } from './watchdog.ts'
 import type { Attachment, Role, Run, Task } from '../shared/types.ts'
 
 export interface AgentHandle {
@@ -70,6 +71,9 @@ interface OrchestratorSession {
   settings: string
   busy: boolean
   stopped: boolean
+  watchdog: Watchdog
+  /** Why the last turn failed, while the app tries it again. */
+  failure: string | null
   runId: number
   messageId: number | null
   text: string
@@ -86,9 +90,13 @@ export class Engine {
   /** By task id. All members share the working tree, so tasks run together only on separate files. */
   private activeTasks = new Map<number, ActiveTask>()
   private orchestrators = new Map<number, OrchestratorSession>()
+  /** Tasks whose last run failed and that the app tries once more, with the error. */
+  private retries = new Map<number, string>()
+  private limits: Limits
   private closed = false
 
-  constructor(store: Store, board: Board, runner: AgentRunner, changes: ChangeRecorder, hooks: EngineHooks) {
+  constructor(store: Store, board: Board, runner: AgentRunner, changes: ChangeRecorder, hooks: EngineHooks, limits = LIMITS) {
+    this.limits = limits
     this.store = store
     this.board = board
     this.runner = runner
@@ -224,11 +232,25 @@ export class Engine {
     await this.changes.end(runId)
     if (active.stopped) status = 'cancelled'
     this.store.endRun(runId, status, status === 'failed' ? error : null)
-    if (status === 'failed') this.board.block(this.store.task(task.id)!, `${purpose === 'check' ? 'The check run' : `${role.name} (${this.runner.label(role.agentId)})`} stopped with an error: ${error}`)
+    const after = this.store.task(task.id)!
+    // An agent that fails after it handed over has done its part.
+    if (status === 'failed' && !this.hasMoved(task, after, purpose === 'work' ? 'in_progress' : 'in_review')) {
+      const who = purpose === 'check' ? 'The check run' : `${role.name} (${this.runner.label(role.agentId)})`
+      if (this.retries.delete(task.id)) this.board.block(after, `${who} stopped with an error, also on the second try: ${error}`)
+      else {
+        this.retries.set(task.id, error!)
+        this.store.addEvent(task.id, 'system', 'system', `${who} stopped with an error, so the app tries once more: ${error}`)
+      }
+    } else this.retries.delete(task.id)
     this.recorders.delete(runId)
     this.activeTasks.delete(task.id)
     this.hooks.changed(task.conversationId)
     this.tick()
+  }
+
+  /** Whether a call to the board ended the step that the task was on. */
+  private hasMoved(before: Task, after: Task, waiting: Task['status']): boolean {
+    return after.status !== waiting || after.gateIndex !== before.gateIndex || after.exclusive !== before.exclusive
   }
 
   /** Runs the check commands of the project on a handed over task. */
@@ -262,11 +284,13 @@ export class Engine {
     // A gate starts empty each time, so that it judges the files and not its memory.
     const oldSession = !review && task.sessionAgent === role.agentId ? task.sessionId : null
     const recorded = this.changes.begin(runId, task.conversationId)
+    const watchdog = new Watchdog(this.limits)
+    const record = this.recorder(runId, task.conversationId)
     const handle = await this.runner.open({
       // A tester who is the assignee may write files. The same role as a gate may not.
       role: { ...role, kind: actor.kind }, actor, cwd, sessionId: oldSession,
-      onUpdate: this.recorder(runId, task.conversationId),
-      onPermission: async (call) => (review || this.claim(task.id, active, call, cwd)) && this.hooks.permission(role, actor, cwd, call)
+      onUpdate: (u) => { watchdog.seen(u); record(u) },
+      onPermission: async (call) => (review || this.claim(task.id, active, call, cwd)) && watchdog.question(this.hooks.permission(role, actor, cwd, call))
     })
     active.handle = handle
     await recorded
@@ -280,15 +304,16 @@ export class Engine {
       const goal = review ? `Judge the work on T${task.seq}.` : `Do T${task.seq}.`
       prompt = [this.board.brief(this.store.task(task.id)!), note, goal].filter(Boolean).join('\n\n')
     }
-    prompt = [this.neighbours(task.id, active.projectId), prompt].filter(Boolean).join('\n\n')
+    const failure = this.retries.get(task.id)
+    const warning = failure && `<last_run>\nThe app stopped the last run on this task: ${failure}\nCheck what is already done. If a command caused this, do not run it the same way again.\n</last_run>`
+    prompt = [warning, this.neighbours(task.id, active.projectId), prompt].filter(Boolean).join('\n\n')
     const waiting = review ? 'in_review' : 'in_progress'
     const closing = review ? 'approve_task or reject_task' : 'submit_work'
     for (let nudges = 0; ; nudges++) {
-      await handle.prompt(prompt)
+      await watchdog.watch(() => handle.prompt(prompt))
       if (active.stopped) return
       const after = this.store.task(task.id)!
-      const moved = after.status !== waiting || after.gateIndex !== task.gateIndex || after.exclusive !== task.exclusive
-      if (moved) return
+      if (this.hasMoved(task, after, waiting)) return
       if (active.refused.length) {
         const files = [...new Set(active.refused)]
         this.store.addEvent(task.id, 'system', 'system', `Waits until ${files.join(', ')} is free. Another task has it.`)
@@ -313,7 +338,7 @@ export class Engine {
     const inbox = this.store.inbox(conversationId)
     const settings = JSON.stringify([role.agentId, role.model, role.effort, role.instructions])
     const session: OrchestratorSession = this.orchestrators.get(conversationId) ??
-      { handle: null, settings, busy: false, stopped: false, runId: 0, messageId: null, text: '' }
+      { handle: null, settings, busy: false, stopped: false, watchdog: new Watchdog(this.limits), failure: null, runId: 0, messageId: null, text: '' }
     this.orchestrators.set(conversationId, session)
     clearTimeout(session.idle)
     session.busy = true
@@ -325,7 +350,8 @@ export class Engine {
       session.settings = settings
     }
     const lastId = inbox.at(-1)!.id
-    this.board.beginOrchestratorTurn(conversationId, inbox.some((m) => m.source === 'user'))
+    // A second try has the same message, so the user has still not seen a plan that the first try made.
+    this.board.beginOrchestratorTurn(conversationId, session.failure === null && inbox.some((m) => m.source === 'user'))
     session.runId = this.store.startRun({
       conversationId, taskId: null, roleId: role.id, agentLabel: this.runner.label(role.agentId), model: role.model, purpose: 'plan'
     })
@@ -340,23 +366,32 @@ export class Engine {
         const actor: Actor = { conversationId, roleId: role.id, kind: 'orchestrator', taskId: null }
         session.handle = await this.runner.open({
           role, actor, cwd, sessionId: conversation.sessionAgent === role.agentId ? conversation.sessionId : null,
-          onUpdate: (u) => this.orchestratorUpdate(conversationId, session, u),
-          onPermission: (call) => this.hooks.permission(role, actor, cwd, call)
+          onUpdate: (u) => { session.watchdog.seen(u); this.orchestratorUpdate(conversationId, session, u) },
+          onPermission: (call) => session.watchdog.question(this.hooks.permission(role, actor, cwd, call))
         })
         this.store.updateConversation(conversationId, { sessionId: session.handle.sessionId, sessionAgent: role.agentId })
         if (!session.handle.resumed) prompt = this.introduction(conversationId, inbox) + news
       }
       await recorded
-      if (!session.stopped) await session.handle.prompt(prompt, inbox.flatMap((m) => m.attachments))
+      if (session.failure !== null)
+        prompt = `<last_turn>\nThe app stopped your last turn: ${session.failure}\nThe message below is the same one. Call get_board and check what is already done before you repeat anything.\n</last_turn>\n\n${prompt}`
+      if (!session.stopped) {
+        const { handle } = session
+        await session.watchdog.watch(() => handle.prompt(prompt, inbox.flatMap((m) => m.attachments)))
+      }
+      session.failure = null
       this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'finished')
     } catch (e) {
       session.handle?.close()
       session.handle = null
+      const again = !session.stopped && session.failure === null
+      session.failure = again ? (e as Error).message : null
       // The message stays in the chat. Dropping it here prevents an endless retry.
-      this.store.clearInbox(conversationId, lastId)
+      if (!again) this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'failed', (e as Error).message)
-      if (!session.stopped) {
+      if (again) this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error, so the app tries once more: ${session.failure}`)
+      else if (!session.stopped) {
         failure = (e as Error).message
         this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${failure}\nSend another message to continue.`)
       }
@@ -439,7 +474,7 @@ export class Engine {
         open = null
         const call = update as unknown as ToolCallInfo
         const known = calls.get(call.toolCallId)
-        const title = this.toolTitle(call) ?? known?.title ?? 'Tool'
+        const title = toolTitle(call) ?? known?.title ?? 'Tool'
         const status = call.status ?? known?.status ?? 'pending'
         if (known) this.store.updateRunItem(known.id, title, status)
         const id = known?.id ?? this.store.addRunItem(runId, 'tool', title, call.toolCallId, status)
@@ -449,11 +484,6 @@ export class Engine {
     }
     this.recorders.set(runId, record)
     return record
-  }
-
-  private toolTitle(call: ToolCallInfo): string | undefined {
-    const command = (call.rawInput as { command?: unknown } | undefined)?.command
-    return typeof command === 'string' && command ? command : call.title || undefined
   }
 
   // User actions

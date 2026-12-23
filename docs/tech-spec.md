@@ -20,6 +20,8 @@ renderer (React) --IPC--> main process
 | The app returns a rejected task to the assignee and the orchestrator is not woken | It saves one model run per rejection |
 | The third rejection blocks the task and wakes the orchestrator | It stops endless loops |
 | The assignee resumes its session. A gate starts an empty one | The assignee keeps its context. The gate judges files, not memory |
+| An agent is stuck after 10 minutes without an update, or after 30 minutes when a tool call runs (`src/main/watchdog.ts`). Waiting for the user and the sleep of the computer do not count | A build reports nothing until its end. A stuck agent keeps its files and its place |
+| A failed run starts once more in the same session, with the error in the prompt. The second failure blocks the task. The orchestrator gets the same second try | Most crashes are temporary. The error tells the agent not to repeat a command that hangs |
 | Each task declares its files. Tasks of a project run together only when those do not overlap. A task without files runs alone | All members share one working tree |
 | An edit outside the declared files reserves the file, or is refused when another task has it. The refused task waits, then resumes | The plan can be wrong about files |
 | A gate can postpone its check until no other task runs (`retry_alone`) | Unfinished work of another task can break a build or a test |

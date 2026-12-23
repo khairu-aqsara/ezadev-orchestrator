@@ -7,9 +7,10 @@ import { Store } from '../src/main/db.ts'
 import type { ToolCallInfo } from '../src/main/acp.ts'
 import { overlaps } from '../src/shared/scope.ts'
 import { Engine, type AgentRunner, type OpenOptions } from '../src/main/engine.ts'
+import type { Limits } from '../src/main/watchdog.ts'
 import { DEFAULT_ROLES } from '../src/main/team.ts'
 
-type Turn = (call: (tool: string, args?: object) => string, prompt: string, edit: (file: string) => Promise<boolean>) => void | Promise<void>
+type Turn = (call: (tool: string, args?: object) => string, prompt: string, edit: (file: string) => Promise<boolean>, update?: OpenOptions['onUpdate']) => void | Promise<void>
 
 let dir: string, store: Store, board: Board, engine: Engine, conversation: number
 let script: Record<string, Turn[]>
@@ -18,6 +19,7 @@ let failOpen: string | null
 let calls: string[]
 let files: string[]
 let check: (command: string) => boolean
+let permission: () => Promise<boolean>
 
 /** Plays an agent: each prompt of a role runs the next scripted turn of that role. */
 const runner: AgentRunner = {
@@ -33,7 +35,7 @@ const runner: AgentRunner = {
         const turn = script[o.role.id]?.shift()
         if (!turn) throw new Error(`unexpected turn of ${o.role.id}: ${text}`)
         const edit = (file: string) => o.onPermission({ toolCallId: '1', kind: 'edit', rawInput: { file_path: join(dir, file) } } as ToolCallInfo)
-        await turn(call, text, edit)
+        await turn(call, text, edit, o.onUpdate)
         return 'end_turn'
       }
     }
@@ -57,17 +59,21 @@ async function runPlan(...tasks: object[]): Promise<void> {
   engine.userMessage(conversation, 'agreed')
 }
 
+function start(limits?: Limits): void {
+  engine = new Engine(store, board, runner, { begin: async () => {}, end: async () => {} }, {
+    changed() {}, permission: () => permission(), attention: (_, a) => void calls.push(a.title),
+    check: async (command) => ({ ok: check(command), output: `output of ${command}`, seconds: 1 })
+  }, limits)
+}
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ezadev-'))
   store = new Store(':memory:')
   for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true })
   board = new Board(store)
-  engine = new Engine(store, board, runner, { begin: async () => {}, end: async () => {} }, {
-    changed() {}, permission: async () => true, attention: (_, a) => void calls.push(a.title),
-    check: async (command) => ({ ok: check(command), output: `output of ${command}`, seconds: 1 })
-  })
+  start()
   conversation = store.createConversation(store.addProject('p', dir).id)
-  script = {}; opened = []; failOpen = null; calls = []; files = []; check = () => true
+  script = {}; opened = []; failOpen = null; calls = []; files = []; check = () => true; permission = async () => true
 })
 afterEach(() => { engine.shutdown(); rmSync(dir, { recursive: true }) })
 
@@ -168,8 +174,9 @@ test('a failed agent blocks its task and wakes the orchestrator', async () => {
   failOpen = 'implementor'
   script = { orchestrator: [(_, p) => void (event = p)] }
   await runPlan(task())
-  await vi.waitFor(() => expect(event).toContain('no login'))
+  await vi.waitFor(() => expect(event).toContain('also on the second try: no login'))
   expect(statuses()).toEqual(['blocked'])
+  expect(opened.filter((o) => o.role === 'implementor')).toHaveLength(2)
 })
 
 test('pause keeps the task, and resume continues its session', async () => {
@@ -437,4 +444,80 @@ test('the orchestrator sets the checks once, and never over a choice of the user
   setChecks() // The user empties the list.
   expect(set('npm test').isError).toBe(true)
   expect(checks()).toEqual([])
+})
+
+const SHORT: Limits = { silence: 150, tool: 450, tick: 10 }
+const hang = () => new Promise<void>(() => {})
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+const runs = () => store.taskRuns(store.tasks(conversation)[0].id).map((r) => r.status)
+
+test('a silent agent is stopped, and the second try continues its session with the reason', async () => {
+  start(SHORT)
+  let second = ''
+  script = {
+    orchestrator: [() => {}],
+    implementor: [(_c, _p, _e, update) => { update!({ sessionUpdate: 'tool_call', toolCallId: 'x', status: 'in_progress', rawInput: { command: 'npm run dev' } }); return hang() },
+      (c, p, e, u) => { second = p; submit(c, p, e, u) }]
+  }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'), 2000)
+  expect(second).toContain('from: npm run dev')
+  expect(runs()).toEqual(['failed', 'finished'])
+  expect(opened.filter((o) => o.role === 'implementor')[1].sessionId).not.toBeNull()
+})
+
+test('a long command, a working agent, and a question to the user are not stuck', async () => {
+  start(SHORT)
+  permission = () => wait(600).then(() => true)
+  script = {
+    orchestrator: [() => {}],
+    implementor: [async (c, p, edit, update) => {
+      update!({ sessionUpdate: 'tool_call', toolCallId: 'x', status: 'in_progress', title: 'build' })
+      await wait(300)
+      update!({ sessionUpdate: 'tool_call_update', toolCallId: 'x', status: 'completed' })
+      for (let i = 0; i < 6; i++) { await wait(40); update!({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '.' } }) }
+      await edit('a.ts')
+      submit(c, p, edit, update)
+    }]
+  }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'), 3000)
+  expect(runs()).toEqual(['finished'])
+})
+
+test('an agent that hangs after its handover does not hold up the task', async () => {
+  start(SHORT)
+  script = { orchestrator: [() => {}], implementor: [(c, p, e, u) => { submit(c, p, e, u); return hang() }], reviewer: [approve] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'), 2000)
+  expect(runs()).toEqual(['failed', 'finished'])
+})
+
+test('each new failure gets its own second try', async () => {
+  const crash: Turn = () => { throw new Error('crash') }
+  script = { orchestrator: [() => {}], implementor: [crash, submit, crash, submit], reviewer: [reject, crash, approve] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'), 2000)
+  expect(runs()).toEqual(['failed', 'finished', 'finished', 'failed', 'finished', 'failed', 'finished'])
+})
+
+test('the orchestrator gets a second try with the same message, and still cannot skip the approval', async () => {
+  let second = '', answer = ''
+  script = { orchestrator: [
+    (c) => { c('create_tasks', { tasks: [task()] }); throw new Error('crash') },
+    (c, p) => { second = p; answer = c('start_work') }
+  ] }
+  engine.userMessage(conversation, 'build a shop')
+  await vi.waitFor(() => expect(answer).toContain('has not seen this plan'))
+  expect(second).toContain('stopped your last turn: crash')
+  expect(second).toContain('build a shop')
+  await vi.waitFor(() => expect(store.inbox(conversation)).toHaveLength(0))
+})
+
+test('the orchestrator stops after the second failure', async () => {
+  const crash: Turn = () => { throw new Error('crash') }
+  script = { orchestrator: [crash, crash] }
+  engine.userMessage(conversation, 'hi')
+  await vi.waitFor(() => expect(calls).toEqual(['The orchestrator stopped']))
+  expect(store.inbox(conversation)).toHaveLength(0)
 })
