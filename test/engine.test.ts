@@ -14,8 +14,13 @@ type Turn = (call: (tool: string, args?: object) => string, prompt: string, edit
 
 let dir: string, store: Store, board: Board, engine: Engine, conversation: number
 let script: Record<string, Turn[]>
-let opened: { role: string; sessionId: string | null; model: string }[]
-let failOpen: string | null
+let opened: { role: string; sessionId: string | null; model: string; agent: string }[]
+let failOpen: string | null, failAgent: string | null
+/** Files that change during each run, in the order of the runs that end. */
+let touched: (roleId: string) => string[]
+let undone: number[]
+/** Plays the user who accepts everything at once. */
+let accept: boolean
 let calls: string[]
 let files: string[]
 let check: (command: string) => boolean
@@ -25,7 +30,8 @@ let permission: () => Promise<boolean>
 const runner: AgentRunner = {
   label: (id) => id,
   async open(o: OpenOptions) {
-    opened.push({ role: o.role.id, sessionId: o.sessionId, model: o.role.model })
+    opened.push({ role: o.role.id, sessionId: o.sessionId, model: o.role.model, agent: o.role.agentId })
+    if (failAgent === o.role.agentId) throw new Error('usage limit reached')
     if (failOpen === o.role.id) throw new Error('no login')
     const call = (tool: string, args: object = {}): string => board.call(o.actor as Actor, tool, args).text
     return {
@@ -36,7 +42,7 @@ const runner: AgentRunner = {
         if (!turn) throw new Error(`unexpected turn of ${o.role.id}: ${text}`)
         const edit = (file: string) => o.onPermission({ toolCallId: '1', kind: 'edit', rawInput: { file_path: join(dir, file) } } as ToolCallInfo)
         await turn(call, text, edit, o.onUpdate)
-        return 'end_turn'
+        return { tokens: 1000, cachedTokens: 900, outputTokens: 10 }
       }
     }
   }
@@ -59,9 +65,24 @@ async function runPlan(...tasks: object[]): Promise<void> {
   engine.userMessage(conversation, 'agreed')
 }
 
+const roleOf = (run: number): string => store.projects().flatMap((p) => p.conversations).flatMap((c) => store.tasks(c.id)).flatMap((t) => store.taskRuns(t.id)).find((r) => r.id === run)?.roleId ?? 'orchestrator'
+
 function start(limits?: Limits): void {
-  engine = new Engine(store, board, runner, { begin: async () => {}, end: async () => {} }, {
-    changed() {}, permission: () => permission(), attention: (_, a) => void calls.push(a.title),
+  engine = new Engine(store, board, runner, {
+    begin: async (id) => store.beginChanges(id, 'base', null),
+    async end(id) {
+      const paths = touched(roleOf(id))
+      store.endChanges(id, 'end', paths)
+      return paths
+    },
+    async undo(id) { undone.push(id); return ['a.ts'] }
+  }, {
+    changed(id) {
+      if (!accept) return
+      const task = store.tasks(id).find((t) => t.status === 'signoff' && !store.activeRuns(id).some((r) => r.taskId === t.id))
+      if (task) try { engine.signOff(task.id) } catch { /* The run is about to end. */ }
+    },
+    permission: () => permission(), attention: (_, a) => void calls.push(a.title),
     check: async (command) => ({ ok: check(command), output: `output of ${command}`, seconds: 1 })
   }, limits)
 }
@@ -69,11 +90,11 @@ function start(limits?: Limits): void {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ezadev-'))
   store = new Store(':memory:')
-  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true })
+  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true, backup: null })
   board = new Board(store)
   start()
   conversation = store.createConversation(store.addProject('p', dir).id)
-  script = {}; opened = []; failOpen = null; calls = []; files = []; check = () => true; permission = async () => true
+  script = {}; opened = []; failOpen = null; failAgent = null; touched = () => []; undone = []; accept = true; calls = []; files = []; check = () => true; permission = async () => true
 })
 afterEach(() => { engine.shutdown(); rmSync(dir, { recursive: true }) })
 
@@ -85,7 +106,7 @@ test('work goes through review to done, and the orchestrator closes the request'
   expect(statuses()).toEqual(['done'])
   expect(phase()).toBe('finished')
   expect(store.taskRuns(store.tasks(conversation)[0].id).map((r) => r.model)).toEqual(['Real Model 1', 'Real Model 1'])
-  await vi.waitFor(() => expect(calls).toEqual(['The plan is ready', 'The orchestrator replied', 'The work is finished']))
+  await vi.waitFor(() => expect(calls).toEqual(['The plan is ready', 'The orchestrator replied', 'T1 waits for your sign-off', 'The work is finished']))
 })
 
 test('a rejection returns to the same implementor session with the reasons', async () => {
@@ -521,4 +542,180 @@ test('the orchestrator stops after the second failure', async () => {
   engine.userMessage(conversation, 'hi')
   await vi.waitFor(() => expect(calls).toEqual(['The orchestrator stopped']))
   expect(store.inbox(conversation)).toHaveLength(0)
+})
+
+const backup = (role: string) => store.saveRole({ ...store.role(role)!, backup: { agentId: 'spare', model: 'm2', effort: '' } })
+const who = (role: string) => opened.filter((o) => o.role === role).map((o) => o.agent)
+
+test('the backup takes over after a failure and keeps the task, and the next task starts with the first agent again', async () => {
+  let first = ''
+  backup('implementor')
+  failAgent = 'fake'
+  store.saveRole({ ...store.role('orchestrator')!, agentId: 'lead' })
+  store.saveRole({ ...store.role('reviewer')!, agentId: 'judge' })
+  script = { orchestrator: [() => {}], implementor: [(c, p, e) => { first = p; failAgent = null; submit(c, p, e) }, submit, submit], reviewer: [reject, approve] }
+  await runPlan(task(), task({ gates: [], depends_on: ['T1'] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'spare', 'spare', 'fake'])
+  expect(first).toContain('usage limit reached')
+  expect(first).toContain('get_changes for T1')
+  expect(thread(1)).toContain('the backup spare takes over: usage limit reached')
+})
+
+test('a task is blocked when the backup fails too, and starts with the first agent after the guidance', async () => {
+  backup('implementor')
+  const crash: Turn = () => { throw new Error('crash') }
+  script = { orchestrator: [(c) => void c('unblock_task', { task: 'T1', guidance: 'go' }), () => {}], implementor: [crash, crash, submit] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'spare', 'fake'])
+})
+
+test('an agent that only answers with text is replaced by the backup', async () => {
+  backup('implementor')
+  script = { orchestrator: [() => {}], implementor: [() => {}, () => {}, () => {}, submit] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'spare'])
+})
+
+test('another choice of the user ends the use of the backup', async () => {
+  backup('implementor')
+  const crash: Turn = () => { throw new Error('crash') }
+  script = { orchestrator: [() => {}], implementor: [crash, (c, p, e) => { store.saveRole({ ...store.role('implementor')!, agentId: 'new' }); submit(c, p, e) }, submit], reviewer: [reject, approve] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'spare', 'new'])
+})
+
+test('the backup continues a conversation with its history until the user goes back', async () => {
+  backup('orchestrator')
+  let taken = ''
+  script = { orchestrator: [() => {}, () => { throw new Error('limit') }, (_, p) => void (taken = p), () => {}, () => {}] }
+  const say = async (text: string, left: number) => {
+    engine.userMessage(conversation, text)
+    await vi.waitFor(() => { expect(script.orchestrator).toHaveLength(left); expect(store.activeRuns(conversation)).toHaveLength(0) })
+  }
+  await say('build a shop', 4)
+  await say('in blue', 2)
+  expect(taken).toMatch(/<earlier_chat>[^]*build a shop[^]*in blue/)
+  expect(engine.backupIn(conversation)?.agentId).toBe('spare')
+  await say('and green', 1)
+  engine.forgetBackup(conversation)
+  await say('done?', 0)
+  expect(who('orchestrator')).toEqual(['fake', 'spare', 'fake'])
+})
+
+test('an approval does not count when the files of the task changed during the review', async () => {
+  let reviews = 0
+  setChecks('unit')
+  const b = gated(approve)
+  touched = (role) => (role === 'implementor' ? ['a.ts'] : role === 'reviewer' && ++reviews === 1 ? ['a.ts', 'coverage.txt'] : [])
+  script = { orchestrator: [() => {}], implementor: [submit, submit], reviewer: [approve, b.turn], tester: [approve] }
+  await runPlan(task({ files: ['a.ts'], gates: ['reviewer', 'tester'] }), task({ files: ['b.ts'], gates: [], depends_on: ['T1'] }))
+  await vi.waitFor(() => expect(thread(1)).toContain('a.ts changed while Reviewer reviewed T1, so the approval does not count. The review starts again.'))
+  await vi.waitFor(() => expect(script.reviewer).toHaveLength(0))
+  expect(statuses()).toEqual(['in_review', 'todo'])
+  b.open()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(store.taskRuns(store.tasks(conversation)[0].id).map((r) => r.purpose)).toEqual(['work', 'check', 'review', 'check', 'review', 'review'])
+})
+
+test('a second change during the review blocks the task, and other files are only noted', async () => {
+  let event = ''
+  touched = (role) => (role === 'reviewer' ? ['a.ts'] : role === 'tester' ? ['report.txt'] : [])
+  script = { orchestrator: [(_, p) => void (event = p)], implementor: [submit], reviewer: [approve, approve] }
+  await runPlan(task({ files: ['a.ts'] }))
+  await vi.waitFor(() => expect(event).toContain('happened for the second time'))
+  expect(statuses()).toEqual(['blocked'])
+  const other = store.createConversation(store.projectOf(conversation).id)
+  store.addTask({ conversationId: other, title: 't', description: 'd', roleId: 'implementor', criteria: ['a', 'b'], gates: ['tester'], dependsOn: [], files: ['b.ts'] })
+  script = { orchestrator: [() => {}], implementor: [submit], tester: [approve] }
+  engine.startWork(other)
+  await vi.waitFor(() => expect(store.conversation(other)!.phase).toBe('finished'))
+  expect(store.events(store.tasks(other)[0].id).map((e) => e.body).join()).toContain('Changed while Tester reviewed: report.txt')
+})
+
+test('undo cancels the task and tells the orchestrator, but not while other work needs it', async () => {
+  let event = ''
+  const b = gated()
+  script = { orchestrator: [() => {}, (_, p) => void (event = p)], implementor: [submit, b.turn] }
+  await runPlan(task({ gates: [] }), task({ gates: [], depends_on: ['T1'] }))
+  await vi.waitFor(() => expect(b.started).toBe(true))
+  const [one, two] = store.tasks(conversation)
+  await expect(engine.undoTask(two.id)).rejects.toThrow('Only a task that is done')
+  await expect(engine.undoTask(one.id)).rejects.toThrow('T2 needs T1')
+  b.open()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  await engine.undoTask(one.id)
+  expect(undone).toEqual([one.id])
+  expect(store.tasks(conversation)[0]).toMatchObject({ status: 'cancelled', undone: true })
+  await vi.waitFor(() => expect(event).toContain('The user undid T1'))
+  await expect(engine.undoTask(one.id)).rejects.toThrow('Only a task')
+})
+
+test('lessons reach every member of later requests, and rejections reach the orchestrator', async () => {
+  let brief = '', closing = '', intro = ''
+  const actor: Actor = { conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }
+  const add = (lesson: string) => board.call(actor, 'add_lesson', { lesson })
+  expect(add('Run the generator after a schema change.').isError).toBe(false)
+  expect(add('two\nlines').isError).toBe(true)
+  script = { orchestrator: [(_, p) => void (closing = p)], implementor: [(c, p, e) => { brief = p; submit(c, p, e) }, submit], reviewer: [reject, approve] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(closing).toContain('T1, Reviewer: - a.ts: wrong sum'))
+  expect(brief).toContain('<lessons>\n1. Run the generator after a schema change.\n</lessons>')
+  const second = store.createConversation(store.projectOf(conversation).id)
+  script = { orchestrator: [(_, p) => void (intro = p)] }
+  engine.userMessage(second, 'next')
+  await vi.waitFor(() => expect(intro).toContain('1. Run the generator'))
+  for (let i = 0; i < 14; i++) expect(add(`lesson ${i}`).isError).toBe(false)
+  expect(add('one more').text).toContain('The list is full')
+  expect(board.call(actor, 'remove_lesson', { lesson: 'lesson 3' }).isError).toBe(false)
+  expect(add('one more').isError).toBe(false)
+})
+
+test('tokens add up by role, agent, and model', async () => {
+  script = { orchestrator: [() => {}], implementor: [() => {}, submit], reviewer: [approve] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
+  expect(store.usage(conversation)).toContainEqual({ roleId: 'implementor', agentLabel: 'fake', model: 'Real Model 1', runs: 1, tokens: 2000, cachedTokens: 1800, outputTokens: 20 })
+})
+
+test('a task that passed its gates waits for the user, and only then the request ends', async () => {
+  accept = false
+  let note = ''
+  script = { orchestrator: [() => {}], implementor: [submit, submit, (c, p, e) => { note = p; submit(c, p, e) }], reviewer: [approve, approve] }
+  await runPlan(task(), task({ gates: [], depends_on: ['T1'] }))
+  // The next task does not wait for the user.
+  await vi.waitFor(() => expect(statuses()).toEqual(['signoff', 'signoff']))
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
+  await settle()
+  expect(phase()).toBe('running')
+  expect(calls.filter((c) => c.includes('sign-off'))).toEqual(['T1 waits for your sign-off', 'T2 waits for your sign-off'])
+  const [one, two] = store.tasks(conversation)
+  engine.signOff(two.id)
+  expect(() => engine.signOff(two.id)).toThrow('does not wait')
+  engine.sendBack(conversation, [{ taskId: one.id, text: 'use blue' }])
+  await vi.waitFor(() => expect(statuses()).toEqual(['signoff', 'done']))
+  expect(note).toContain('use blue')
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
+  await settle()
+  engine.pauseWork(conversation)
+  engine.signOff(one.id)
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(store.events(one.id).at(-1)).toMatchObject({ actor: 'User', type: 'approved' })
+})
+
+test('no agent can sign off, and a restart keeps a request open that only waits for the user', async () => {
+  accept = false
+  script = { orchestrator: [], implementor: [submit] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(statuses()).toEqual(['signoff']))
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
+  const lead: Actor = { conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }
+  expect(board.toolsFor('orchestrator').some((t) => /sign/.test(t.name))).toBe(false)
+  expect(board.call(lead, 'cancel_task', { task: 'T1', reason: 'x' }).isError).toBe(true)
+  store.recoverInterrupted()
+  expect(phase()).toBe('running')
 })

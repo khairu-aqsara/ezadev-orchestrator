@@ -129,7 +129,7 @@ async function start(): Promise<void> {
   })
   if (store.roles().length === 0)
     for (const role of DEFAULT_ROLES)
-      store.saveRole({ ...role, agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true })
+      store.saveRole({ ...role, agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, backup: null })
 
   const approvals = new Map<string, Approval & { answer(allow: boolean): void }>()
   engine = new Engine(store, board, agents, changes, {
@@ -180,6 +180,9 @@ async function start(): Promise<void> {
     async saveChecks(projectId, checks) {
       store.saveChecks(projectId, checks)
     },
+    async saveLessons(projectId, lessons) {
+      store.saveLessons(projectId, lessons)
+    },
     createConversation: async (projectId) => store.createConversation(projectId),
     async removeConversation(id) {
       dropApprovals((a) => a.conversationId === id)
@@ -194,7 +197,7 @@ async function start(): Promise<void> {
       return {
         conversation, messages: store.messages(id), tasks: store.tasks(id), activeRuns: store.activeRuns(id),
         approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, ...a }) => a),
-        documents: board.documents(id)
+        documents: board.documents(id), usage: store.usage(id), backup: engineRef.backupIn(id)
       }
     },
     async taskDetail(taskId) {
@@ -218,6 +221,7 @@ async function start(): Promise<void> {
     },
     async setOrchestrator(id, choice) {
       store.updateConversation(id, { orchestrator: choice })
+      engineRef.forgetBackup(id)
       changed(id)
     },
     async stopOrchestrator(id) {
@@ -265,6 +269,8 @@ async function start(): Promise<void> {
       return hash
     },
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
+    signOff: async (id) => engineRef.signOff(id),
+    undoTask: (id) => engineRef.undoTask(id),
     settings: async () => store.settings(),
     fonts: installedFonts,
     tools: () => agents.tools(),

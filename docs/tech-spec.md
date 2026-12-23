@@ -22,6 +22,13 @@ renderer (React) --IPC--> main process
 | The assignee resumes its session. A gate starts an empty one | The assignee keeps its context. The gate judges files, not memory |
 | An agent is stuck after 10 minutes without an update, or after 30 minutes when a tool call runs (`src/main/watchdog.ts`). Waiting for the user and the sleep of the computer do not count | A build reports nothing until its end. A stuck agent keeps its files and its place |
 | A failed run starts once more in the same session, with the error in the prompt. The second failure blocks the task. The orchestrator gets the same second try | Most crashes are temporary. The error tells the agent not to repeat a command that hangs |
+| With a backup, the second try uses the other agent. The switch holds for one task and role, or for one conversation, until the user chooses another agent, a failure of the backup, or a restart of the app | A usage limit or a lost login fails again with the same agent. The backup keeps its session after a rejection. New tasks try the first agent again |
+| An agent with a backup that ends three turns without a board call counts as failed | It could have answered with a text about its limit. No agent was seen at its limit, so this is a precaution |
+| An approval does not count when files of the task changed during the review, by the gate, a command, or the user. The checks and all gates start again. The second time blocks the task | The approved files are not the ones that were handed over. A test command that always rewrites a file would loop. Other changed files are only noted in the thread |
+| Undo compares the recorded content of each file before, between, and after the runs of the task, and refuses on any difference. It writes only to the working tree | Work of others in the same file would be lost. The index and the commits belong to the user |
+| Lessons: at most 15 lines of 300 characters, in the brief of each task | Every member pays for them in each task, and a wrong one misleads all |
+| Tokens come from the answer to `session/prompt`. Shown as new tokens (total minus cache reads) | Command Code counts the cache inside the input, the others outside it. Failed runs report nothing. The cost that agents report is not stored, because nobody checked what it means after a resume |
+| Tasks that depend on a task start when it reaches `signoff`, and it no longer holds its files | One absent user would stop the whole team. The price: a late rejection can touch work that later tasks used, as with `sendBack` before |
 | Each task declares its files. Tasks of a project run together only when those do not overlap. A task without files runs alone | All members share one working tree |
 | An edit outside the declared files reserves the file, or is refused when another task has it. The refused task waits, then resumes | The plan can be wrong about files |
 | A gate can postpone its check until no other task runs (`retry_alone`) | Unfinished work of another task can break a build or a test |
@@ -39,10 +46,10 @@ renderer (React) --IPC--> main process
 
 ## Status rules
 ```
-todo -> in_progress -> in_review -> done
-            ^              | reject
-            +-- rejected <-+     third rejection -> blocked
-in_review starts with the project checks. Without gates, passed checks lead to done.
+todo -> in_progress -> in_review -> signoff -> done (only the user)
+            ^              | reject     | user rejects
+            +-- rejected <-+------------+     third rejection of a gate -> blocked
+in_review starts with the project checks. Without gates, passed checks lead to signoff.
 in_progress or in_review -> needs_discussion -> back to the member who asked
 ```
 

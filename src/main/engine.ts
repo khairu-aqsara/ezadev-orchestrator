@@ -1,11 +1,11 @@
-import { isCovered, isStarted, overlaps } from '../shared/scope.ts'
+import { isCovered, isSettled, isStarted, overlaps } from '../shared/scope.ts'
 import { type SessionUpdate, type ToolCallInfo, toolTitle } from './acp.ts'
 import type { Actor, Board } from './board.ts'
 import type { CheckResult } from './checks.ts'
 import type { InboxItem, Store } from './db.ts'
 import { editedProjectFiles } from './policy.ts'
 import { LIMITS, type Limits, Watchdog } from './watchdog.ts'
-import type { Attachment, Role, Run, Task } from '../shared/types.ts'
+import type { AgentChoice, Attachment, Role, Run, Task, Usage } from '../shared/types.ts'
 
 export interface AgentHandle {
   sessionId: string
@@ -13,7 +13,8 @@ export interface AgentHandle {
   resumed: boolean
   /** Name of the model in use. Empty when the agent does not tell. */
   model: string
-  prompt(text: string, files?: Attachment[]): Promise<string>
+  /** Runs one turn. Null when the agent does not tell its usage. */
+  prompt(text: string, files?: Attachment[]): Promise<Usage | null>
   cancel(): void
   close(): void
 }
@@ -39,10 +40,11 @@ export interface EngineHooks {
   check(command: string, cwd: string, signal: AbortSignal): Promise<CheckResult>
 }
 
-/** Records what a run changes in the project. */
+/** Records what a run changes in the project. The end returns the changed files. */
 export interface ChangeRecorder {
   begin(runId: number, conversationId: number): Promise<void>
-  end(runId: number): Promise<void>
+  end(runId: number): Promise<string[]>
+  undo(taskId: number): Promise<string[]>
 }
 
 /** A moment at which the app needs the user. */
@@ -51,6 +53,9 @@ export interface Attention { title: string; body: string }
 const MAX_NUDGES = 2
 const ORCHESTRATOR_IDLE_MS = 10 * 60_000
 const HISTORY_MESSAGES = 40
+/** Rejections that the orchestrator reads at the end of a request, to learn from them. */
+const SHOWN_REJECTIONS = 10
+const SHOWN_REASON = 400
 
 /** The path also serves a member that gets it in a task, and an agent that ignores a PDF inside the message. */
 function withFiles({ text, attachments }: { text: string; attachments: Attachment[] }): string {
@@ -66,6 +71,8 @@ interface ActiveTask {
   refused: string[]
   handle: Pick<AgentHandle, 'cancel' | 'close'> | null
   stopped: boolean
+  /** An approval can still turn out not to count. */
+  review: boolean
 }
 
 interface OrchestratorSession {
@@ -94,6 +101,10 @@ export class Engine {
   private orchestrators = new Map<number, OrchestratorSession>()
   /** Tasks whose last run failed and that the app tries once more, with the error. */
   private retries = new Map<number, string>()
+  /** Steps that the backup of the role does now, with the choice of the user at that moment. Another choice ends it. */
+  private onBackup = new Map<string, string>()
+  /** Files of a task that changed during its reviews since the last handover, and whether an approval was already taken back. */
+  private touched = new Map<number, { files: Set<string>; repeated: boolean }>()
   private limits: Limits
   private closed = false
 
@@ -126,6 +137,26 @@ export class Engine {
     }
   }
 
+  private backupOf({ agentId, model, effort, backup }: Role): { backup: AgentChoice; choice: string } | null {
+    if (!backup || (backup.agentId === agentId && backup.model === model)) return null
+    return { backup, choice: JSON.stringify([agentId, model, effort, backup]) }
+  }
+
+  /** The role with the agent that has to do the step now. */
+  private withAgent(step: string, role: Role): Role {
+    const known = this.backupOf(role)
+    return known && this.onBackup.get(step) === known.choice ? { ...role, ...known.backup } : role
+  }
+
+  /** After a failure, the other agent of the role takes over. Returns its label, or null when the role has only one. */
+  private switchAgent(step: string, role: Role): string | null {
+    const known = this.backupOf(role)
+    if (!known) return null
+    if (this.onBackup.get(step) === known.choice) this.onBackup.delete(step)
+    else this.onBackup.set(step, known.choice)
+    return this.runner.label(this.withAgent(step, role).agentId)
+  }
+
   /** Tasks of a project that run or are allowed to run. */
   private projectTasks(projectId: number): Task[] {
     const ids = new Set(this.store.conversationsIn('running').filter((c) => c.projectId === projectId).map((c) => c.id))
@@ -136,7 +167,7 @@ export class Engine {
 
   private nextTask(projectId: number): Task | undefined {
     const all = this.projectTasks(projectId)
-    const settled = new Set(all.filter((t) => t.status === 'done' || t.status === 'cancelled').map((t) => `${t.conversationId}:${t.seq}`))
+    const settled = new Set(all.filter((t) => isSettled(t) && !this.activeTasks.get(t.id)?.review).map((t) => `${t.conversationId}:${t.seq}`))
     const idle = all.filter((t) => !this.activeTasks.has(t.id) && this.store.conversation(t.conversationId)!.phase === 'running')
     // Finish what is on the way before anything new starts.
     const ready = [
@@ -195,22 +226,28 @@ export class Engine {
     const reported = this.store.messages(conversationId).findLast((m) => m.author === 'orchestrator')?.createdAt ?? ''
     const asked = tasks.flatMap((t) => this.store.events(t.id)
       .filter((e) => e.actor === 'User' && e.type === 'rejected' && e.createdAt > reported).map((e) => `T${t.seq}:\n${e.body}`))
+    const rejections = tasks.flatMap((t) => this.store.events(t.id).filter((e) => e.type === 'rejected' && e.actor !== 'User' && e.createdAt > reported)
+      .map((e) => `T${t.seq}, ${e.actor}: ${e.body.length > SHOWN_REASON ? `${e.body.slice(0, SHOWN_REASON)}…` : e.body}`)).slice(-SHOWN_REJECTIONS)
     this.store.pushInbox(conversationId, 'board', (asked.length
       ? `The user looked at the result and sent tasks back with these comments. The assignees have worked on them:\n${asked.join('\n')}\n\n` : '') +
-      'All tasks are finished. Check the result against the PRD. If something is missing, tell the user and create follow-up tasks. Otherwise close the request with a short summary.')
+      'All tasks are finished. Check the result against the PRD. If something is missing, tell the user and create follow-up tasks. Otherwise close the request with a short summary.' +
+      (rejections.length ? `\n\nThese rejections happened on the way. When one shows a fact about the project that a later request needs, call add_lesson.\n${rejections.join('\n')}` : ''))
     this.hooks.changed(conversationId)
   }
 
   private async runTask(projectId: number, task: Task): Promise<void> {
     const purpose = task.status !== 'in_review' ? 'work' : task.unchecked ? 'check' : 'review'
     const review = purpose === 'review'
-    const role = this.store.role(review ? task.gates[task.gateIndex] : task.roleId)
-    if (!role) {
+    const chosen = this.store.role(review ? task.gates[task.gateIndex] : task.roleId)
+    if (!chosen) {
       this.board.block(task, `The role "${review ? task.gates[task.gateIndex] : task.roleId}" no longer exists.`)
       this.hooks.changed(task.conversationId)
       return this.tick()
     }
-    const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false }
+    const step = `${task.id}:${chosen.id}`
+    const role = this.withAgent(step, chosen)
+    const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false, review }
+    if (purpose === 'work') this.touched.delete(task.id)
     this.activeTasks.set(task.id, active)
     this.store.updateTask(task.id, { parked: false, ...(purpose === 'work' && { status: 'in_progress' as const }) })
     const runId = this.store.startRun({
@@ -231,23 +268,45 @@ export class Engine {
     }
     active.handle?.close()
     // Before other tasks start, so that their changes do not mix in.
-    await this.changes.end(runId)
+    const changed = await this.changes.end(runId)
     if (active.stopped) status = 'cancelled'
     this.store.endRun(runId, status, status === 'failed' ? error : null)
     const after = this.store.task(task.id)!
     // An agent that fails after it handed over has done its part.
     if (status === 'failed' && !this.hasMoved(task, after, purpose === 'work' ? 'in_progress' : 'in_review')) {
       const who = purpose === 'check' ? 'The check run' : `${role.name} (${this.runner.label(role.agentId)})`
-      if (this.retries.delete(task.id)) this.board.block(after, `${who} stopped with an error, also on the second try: ${error}`)
-      else {
+      if (this.retries.delete(task.id)) {
+        this.onBackup.delete(step)
+        this.board.block(after, `${who} stopped with an error, also on the second try: ${error}`)
+      } else {
         this.retries.set(task.id, error!)
-        this.store.addEvent(task.id, 'system', 'system', `${who} stopped with an error, so the app tries once more: ${error}`)
+        const next = purpose === 'check' ? null : this.switchAgent(step, chosen)
+        this.store.addEvent(task.id, 'system', 'system', `${who} stopped with an error, so ${next ? `the backup ${next} takes over` : 'the app tries once more'}: ${error}`)
       }
     } else this.retries.delete(task.id)
+    if (review) this.afterReview(task, after, role.name, changed)
     this.recorders.delete(runId)
     this.activeTasks.delete(task.id)
+    if (!this.closed && this.store.task(task.id)?.status === 'signoff')
+      this.hooks.attention(task.conversationId, { title: `T${task.seq} waits for your sign-off`, body: task.title })
     this.hooks.changed(task.conversationId)
     this.tick()
+  }
+
+  /** An approval counts only for the files that the member handed over, no matter who changed them since. */
+  private afterReview(before: Task, after: Task, gateName: string, changed: string[]): void {
+    const work = new Set(this.store.taskRuns(after.id).filter((r) => r.purpose === 'work').map((r) => r.id))
+    const own = new Set(this.store.changes(after.conversationId).filter((c) => work.has(c.runId)).flatMap((c) => c.paths))
+    const judged = changed.filter((f) => own.has(f) || isCovered(f, after.files))
+    const state = this.touched.get(after.id) ?? { files: new Set(), repeated: false }
+    for (const f of judged) state.files.add(f)
+    this.touched.set(after.id, state)
+    const approved = after.status === 'signoff' || (after.status === 'in_review' && after.gateIndex > before.gateIndex)
+    if (approved && state.files.size) {
+      this.board.repeatReview(after, gateName, [...state.files], state.repeated)
+      this.touched.set(after.id, { files: new Set(), repeated: true })
+    } else if (changed.length)
+      this.store.addEvent(after.id, 'system', 'system', `Changed while ${gateName} reviewed: ${changed.slice(0, 10).join(', ')}${changed.length > 10 ? `, and ${changed.length - 10} more` : ''}`)
   }
 
   /** Whether a call to the board ended the step that the task was on. */
@@ -309,12 +368,13 @@ export class Engine {
       prompt = [this.board.brief(this.store.task(task.id)!), note, goal].filter(Boolean).join('\n\n')
     }
     const failure = this.retries.get(task.id)
-    const warning = failure && `<last_run>\nThe app stopped the last run on this task: ${failure}\nCheck what is already done. If a command caused this, do not run it the same way again.\n</last_run>`
+    const partly = !review && !handle.resumed ? ` Another session did a part of the work. Call get_changes for T${task.seq} to see it, and continue from there.` : ''
+    const warning = failure && `<last_run>\nThe app stopped the last run on this task: ${failure}\nCheck what is already done.${partly} If a command caused this, do not run it the same way again.\n</last_run>`
     prompt = [warning, this.neighbours(task.id, active.projectId), prompt].filter(Boolean).join('\n\n')
     const waiting = review ? 'in_review' : 'in_progress'
     const closing = review ? 'approve_task or reject_task' : 'submit_work'
     for (let nudges = 0; ; nudges++) {
-      await watchdog.watch(() => handle.prompt(prompt))
+      this.addUsage(runId, await watchdog.watch(() => handle.prompt(prompt)))
       if (active.stopped) return
       const after = this.store.task(task.id)!
       if (this.hasMoved(task, after, waiting)) return
@@ -328,7 +388,10 @@ export class Engine {
         return
       }
       if (nudges === MAX_NUDGES) {
-        this.board.block(after, `${role.name} ended ${nudges + 1} turns without calling ${closing}.`)
+        const reason = `${role.name} ended ${nudges + 1} turns without calling ${closing}.`
+        // Some agents answer with a text when their limit is reached.
+        if (this.backupOf(role) && !this.retries.has(task.id)) throw new Error(reason)
+        this.board.block(after, reason)
         return
       }
       prompt = `The board has not received a call from you, so T${task.seq} is still open. If an action was denied, continue without it. Finish the work, then call ${closing} on the ezadev_board server. If you cannot continue, call ask_orchestrator.`
@@ -337,7 +400,9 @@ export class Engine {
 
   private async runOrchestrator(conversationId: number): Promise<void> {
     const conversation = this.store.conversation(conversationId)!
-    const role: Role = { ...this.store.role('orchestrator')!, ...conversation.orchestrator }
+    const chosen: Role = { ...this.store.role('orchestrator')!, ...conversation.orchestrator }
+    const step = `chat:${conversationId}`
+    const role = this.withAgent(step, chosen)
     const cwd = this.store.projectOf(conversationId).path
     const inbox = this.store.inbox(conversationId)
     const settings = JSON.stringify([role.agentId, role.model, role.effort, role.instructions])
@@ -382,7 +447,7 @@ export class Engine {
         prompt = `<last_turn>\nThe app stopped your last turn: ${session.failure}\nThe message below is the same one. Call get_board and check what is already done before you repeat anything.\n</last_turn>\n\n${prompt}`
       if (!session.stopped) {
         const { handle } = session
-        await session.watchdog.watch(() => handle.prompt(prompt, inbox.flatMap((m) => m.attachments)))
+        this.addUsage(session.runId, await session.watchdog.watch(() => handle.prompt(prompt, inbox.flatMap((m) => m.attachments))))
       }
       session.failure = null
       this.store.clearInbox(conversationId, lastId)
@@ -395,8 +460,13 @@ export class Engine {
       // The message stays in the chat. Dropping it here prevents an endless retry.
       if (!again) this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'failed', (e as Error).message)
-      if (again) this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error, so the app tries once more: ${session.failure}`)
-      else if (!session.stopped) {
+      if (again) {
+        const next = this.switchAgent(step, chosen)
+        this.store.addMessage(conversationId, 'system', next
+          ? `The orchestrator stopped with an error: ${session.failure}\nThe backup ${next} continues this conversation. To go back, open the model menu below the message field.`
+          : `The orchestrator stopped with an error, so the app tries once more: ${session.failure}`)
+      } else if (!session.stopped) {
+        this.onBackup.delete(step)
         failure = (e as Error).message
         this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${failure}\nSend another message to continue.`)
       }
@@ -436,6 +506,8 @@ export class Engine {
       .filter((m) => m.text && !pending.has(m.text)).slice(-HISTORY_MESSAGES)
     const { checks } = this.store.projectOf(conversationId)
     const parts = [`<team>\n${team}\n</team>`, `<project_checks>\n${checks ? checks.join('\n') || 'The user wants none.' : 'Not set yet.'}\n</project_checks>`]
+    const lessons = this.board.lessons(conversationId)
+    if (lessons) parts.push(lessons)
     const docs = this.board.documents(conversationId)
     if (docs.length) parts.push(`<documents>\n${docs.map((d) => `${d.kind}: ${d.path}`).join('\n')}\n</documents>`)
     if (this.store.tasks(conversationId).length) parts.push(`<board>\n${this.board.overview(conversationId)}\n</board>`)
@@ -456,6 +528,10 @@ export class Engine {
       session.text += update.content.text
       this.store.setMessageText(session.messageId, session.text)
     }
+  }
+
+  private addUsage(runId: number, usage: Usage | null): void {
+    if (usage) this.store.addUsage(runId, usage)
   }
 
   private recorders = new Map<number, (u: SessionUpdate) => void>()
@@ -515,8 +591,63 @@ export class Engine {
     this.tick()
   }
 
+  /** The agent of the last step can still run after its call, and its approval can still turn out not to count. */
+  private requireQuiet(taskId: number): void {
+    if (this.activeTasks.has(taskId)) throw new Error('The last run on this task is about to end. Try again in a moment.')
+  }
+
+  signOff(taskId: number): void {
+    this.requireQuiet(taskId)
+    const task = this.store.task(taskId)!
+    this.board.signOff(task)
+    // The last sign-off closes the request, also when it is paused.
+    this.finishIfDone(task.conversationId)
+    this.hooks.changed(task.conversationId)
+    this.tick()
+  }
+
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): void {
+    for (const { taskId } of comments) if (isSettled(this.store.task(taskId)!)) this.requireQuiet(taskId)
     this.board.sendBack(conversationId, comments)
+    this.hooks.changed(conversationId)
+    this.tick()
+  }
+
+  /** The backup that continues a conversation now. */
+  backupIn(conversationId: number): AgentChoice | null {
+    const chosen: Role = { ...this.store.role('orchestrator')!, ...this.store.conversation(conversationId)!.orchestrator }
+    return this.withAgent(`chat:${conversationId}`, chosen) === chosen ? null : chosen.backup
+  }
+
+  /** The user chose an agent for the conversation, so the backup does not go on. */
+  forgetBackup(conversationId: number): void {
+    this.onBackup.delete(`chat:${conversationId}`)
+  }
+
+  /** Takes the changes of a task out of the project. */
+  async undoTask(taskId: number): Promise<void> {
+    const task = this.store.task(taskId)
+    if (!task || task.undone || !['signoff', 'done', 'cancelled', 'blocked'].includes(task.status) || this.activeTasks.has(taskId))
+      throw new Error('Only a task that is done, blocked, or cancelled can be undone.')
+    const { conversationId, seq } = task
+    const waiting = this.store.tasks(conversationId).filter((t) => t.dependsOn.includes(seq) && !isSettled(t))
+    if (waiting.length) throw new Error(`${waiting.map((t) => `T${t.seq}`).join(', ')} needs T${seq} and is not finished. Ask the orchestrator to cancel it first.`)
+    const projectId = this.store.projectOf(conversationId).id
+    const paths = this.store.changes(conversationId).filter((c) => c.taskId === taskId).flatMap((c) => c.paths)
+    const busy = this.projectTasks(projectId).filter((t) => this.activeTasks.has(t.id) && (!t.files.length || overlaps(t.files, paths)))
+    if (busy.length) throw new Error(`${busy.map((t) => `T${t.seq}`).join(', ')} works on these files now. Try again when it is done.`)
+    // Holds the files, so that no other task starts on them.
+    this.activeTasks.set(taskId, { projectId, conversationId, refused: [], handle: null, stopped: false, review: false })
+    let files: string[]
+    try {
+      files = await this.changes.undo(taskId)
+      this.store.updateTask(taskId, { status: 'cancelled', undone: true, parked: false, exclusive: false, unchecked: false, pendingNote: null })
+    } finally {
+      this.activeTasks.delete(taskId)
+    }
+    this.store.addEvent(taskId, 'User', 'system', `Undid this task. These files are as they were before it: ${files.join(', ')}`)
+    this.store.addMessage(conversationId, 'system', `You undid T${seq}. ${files.length} ${files.length === 1 ? 'file is' : 'files are'} as before the task.`)
+    this.store.pushInbox(conversationId, 'board', `The user undid T${seq} "${task.title}". The app put these files back as they were before it: ${files.join(', ')}\nDo not do this work again unless the user asks. If other finished work needs it, tell the user in one or two sentences.`)
     this.hooks.changed(conversationId)
     this.tick()
   }

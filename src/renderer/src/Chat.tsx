@@ -43,6 +43,7 @@ export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTea
   const thinking = activeRuns.find((r) => r.purpose === 'plan')
   const orchestrator = roles.find((r) => r.kind === 'orchestrator')
   const agent = agents.find((a) => a.id === orchestrator?.agentId)
+  const backup = agents.find((a) => a.id === snapshot.backup?.agentId)
   const Phase = PHASES[conversation.phase]
   const open = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled')
   const planReady = conversation.phase === 'planning' && open.length > 0 && !thinking
@@ -147,7 +148,7 @@ export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTea
             <input ref={chooser} type="file" hidden multiple accept={ACCEPT} onChange={(e) => { attach(e.target.files!); e.target.value = '' }} />
             <button type="button" className="icon" aria-label="Attach images or PDFs" title="Attach images or PDFs" onClick={() => chooser.current?.click()}><Paperclip size={16} /></button>
             <button type="button" className="agent-chip" title="Change the model" popoverTarget="orchestrator-model">
-              <AgentMark agent={agent} /><span className="ellipsis">{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</span><ChevronDown size={13} />
+              <AgentMark agent={backup ?? agent} /><span className="ellipsis">{backup ? `${backup.label} · backup` : <>{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</>}</span><ChevronDown size={13} />
             </button>
             <button className="send" disabled={!draft.trim() && !files.length} aria-label="Send" title="Send"><ArrowUp size={18} strokeWidth={2.4} /></button>
           </div>
@@ -160,6 +161,12 @@ export function Chat({ snapshot, project, roles, agents, attempt, onPanel, onTea
             <AgentFields value={orchestrator} agents={agents} known={options[orchestrator.agentId]} onRetry={() => load(orchestrator.agentId, true)}
               onPick={(choice) => { load(choice.agentId); void attempt(() => api.setOrchestrator(conversation.id, choice)) }} />
             <p className="muted">Applies from your next message.</p>
+            {backup && (
+              <div className="row">
+                <p className="muted">{backup.label} continues now, because {agent?.label ?? 'the chosen agent'} failed.</p>
+                <button type="button" className="soft" onClick={() => attempt(() => api.setOrchestrator(conversation.id, conversation.orchestrator))}>Go back to {agent?.label ?? 'it'}</button>
+              </div>
+            )}
             <div className="row">
               <button type="button" className="soft" onClick={onTeam}>Team settings</button>
               {conversation.orchestrator && <button type="button" className="soft" onClick={() => attempt(() => api.setOrchestrator(conversation.id, null))}>Use the team's choice</button>}

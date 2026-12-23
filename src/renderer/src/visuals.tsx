@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
   BadgeCheck, CircleCheckBig, CircleDashed, CirclePause, CirclePlay, Compass, DatabaseZap, FilePen, FileSearch, FlaskConical, Hammer,
-  LayoutDashboard, Hourglass, type LucideIcon, NotebookPen, Plug, ScanEye, Search, ShieldCheck, SquareTerminal, Undo2, Waypoints
+  LayoutDashboard, Hourglass, type LucideIcon, NotebookPen, Plug, ScanEye, Search, ShieldCheck, SquareTerminal, Undo2, UserCheck, Waypoints
 } from 'lucide-react'
-import type { Agent, Phase, Role, Run } from '../../shared/types.ts'
+import type { Agent, Phase, Role, Run, Usage } from '../../shared/types.ts'
 import claude from './agents/claude.svg'
 import commandcode from './agents/commandcode.png'
 import opencode from './agents/opencode.svg'
@@ -39,7 +39,7 @@ export function AgentMark({ agent }: { agent: Agent | undefined }) {
 }
 
 /** Which agent and model do a run. */
-export function RunAgent({ run, agents }: { run: Run; agents: Agent[] }) {
+export function RunAgent({ run, agents }: { run: Pick<Run, 'agentLabel' | 'model'> & { purpose?: Run['purpose'] }; agents: Agent[] }) {
   return (
     <span className="run-agent" title={`${run.agentLabel}${run.model && `, ${run.model}`}`}>
       {run.purpose !== 'check' && <AgentMark agent={agents.find((a) => a.label === run.agentLabel)} />}
@@ -48,13 +48,18 @@ export function RunAgent({ run, agents }: { run: Run; agents: Agent[] }) {
   )
 }
 
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+export const short = (n: number): string => compact.format(n)
+/** Without what the provider read from its cache, because that costs only a small part. */
+export const newTokens = (u: Usage): number => Math.max(0, u.tokens - u.cachedTokens)
+
 export const PHASES: Record<Phase, { name: string; icon: LucideIcon }> = {
   planning: { name: 'Planning', icon: NotebookPen }, running: { name: 'Running', icon: CirclePlay },
   paused: { name: 'Paused', icon: CirclePause }, finished: { name: 'Finished', icon: CircleCheckBig }
 }
 
 export const COLUMN_ICONS: Record<string, LucideIcon> = {
-  todo: CircleDashed, progress: CirclePlay, waiting: Hourglass, review: ScanEye, rejected: Undo2, done: CircleCheckBig
+  todo: CircleDashed, progress: CirclePlay, waiting: Hourglass, review: ScanEye, signoff: UserCheck, rejected: Undo2, done: CircleCheckBig
 }
 
 /** The agents name their tools differently, so the icon comes from the text of the call. */

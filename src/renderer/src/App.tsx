@@ -8,7 +8,7 @@ import { Chat } from './Chat.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { Mark } from './visuals.tsx'
 
-export type Panel = { type: 'task'; id: number } | { type: 'document'; kind: DocumentKind } | { type: 'changes' } | null
+export type Panel = { type: 'task'; id: number } | { type: 'document'; kind: DocumentKind } | { type: 'changes' } | { type: 'usage' } | null
 
 const positions = (s: Snapshot): string => s.tasks.map((t) => `${t.id}${t.status}`).join()
 

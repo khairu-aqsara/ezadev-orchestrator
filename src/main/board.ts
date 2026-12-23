@@ -26,6 +26,8 @@ export interface BoardTool {
 }
 
 export const REJECTION_LIMIT = 3
+/** Every member reads all lessons in every task. */
+const MAX_LESSONS = 15
 const FILES: Record<DocumentKind, string> = { prd: 'prd.md', tech_spec: 'tech-spec.md', decisions: 'decisions.md' }
 
 /** An error whose text goes back to the agent, so that it can correct the call. */
@@ -166,14 +168,35 @@ export class Board {
       return
     }
     if (results.length) this.store.addEvent(task.id, CHECKS, 'system', `Passed after the handover:\n${results.map((r) => `- \`${r.command}\` (${r.seconds} s)`).join('\n')}`)
-    this.store.updateTask(task.id, { unchecked: false, exclusive: false, status: task.gates.length ? 'in_review' : 'done' })
+    this.store.updateTask(task.id, { unchecked: false, exclusive: false, status: task.gates.length ? 'in_review' : 'signoff' })
+  }
+
+  /**
+   * Takes back an approval, because the files of the task are not the ones that the member handed over any more.
+   * The checks and all gates judge the new state.
+   */
+  repeatReview(task: Task, gateName: string, files: string[], again: boolean): void {
+    const what = `${files.join(', ')} changed while ${gateName} reviewed ${label(task)}, so the approval does not count.`
+    this.store.updateTask(task.id, {
+      status: 'in_review', gateIndex: 0, exclusive: false, unchecked: task.runChecks && !!this.store.projectOf(task.conversationId).checks?.length
+    })
+    if (again) this.block(task, `${what} This happened for the second time. Find out what changes these files. If a test command does it, tell the gate in the description to leave that command out.`)
+    else this.store.addEvent(task.id, 'system', 'system', `${what} The review starts again.`)
+  }
+
+  /** The user accepts the result. No agent can do this. */
+  signOff(task: Task): void {
+    if (task.status !== 'signoff') throw new BoardError(`${label(task)} does not wait for your sign-off.`)
+    this.store.updateTask(task.id, { status: 'done' })
+    this.store.addEvent(task.id, 'User', 'approved', 'Signed off.')
+    this.store.addMessage(task.conversationId, 'system', `You signed off ${label(task)}.`)
   }
 
   /** The user looked at the result and wants something else. It does not count toward the rejection limit. */
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): void {
     const tasks = comments.map(({ taskId, text }) => ({ task: this.store.task(taskId)!, text }))
     for (const { task } of tasks)
-      if (task?.conversationId !== conversationId || task.status !== 'done') throw new BoardError('Only a finished task can go back.')
+      if (task?.conversationId !== conversationId || (task.status !== 'done' && task.status !== 'signoff')) throw new BoardError('Only a finished task can go back.')
     for (const { task, text } of tasks) {
       this.store.addEvent(task.id, 'User', 'rejected', text)
       this.store.updateTask(task.id, {
@@ -219,6 +242,11 @@ export class Board {
     return tasks.map((t) => `T${t.seq} [${t.status}] ${t.title} (${t.roleId}${t.files.length ? `, files: ${t.files.join(' ')}` : ''}${t.dependsOn.length ? `, after ${t.dependsOn.map((n) => `T${n}`).join(' ')}` : ''})`).join('\n')
   }
 
+  lessons(conversationId: number): string {
+    const { lessons } = this.store.projectOf(conversationId)
+    return lessons.length ? `<lessons>\n${lessons.map((l, i) => `${i + 1}. ${l}`).join('\n')}\n</lessons>` : ''
+  }
+
   /** Everything that a member with an empty memory needs for a task. */
   brief(task: Task): string {
     const docs = this.documents(task.conversationId)
@@ -229,10 +257,11 @@ export class Board {
     })
     return [
       `<documents>\n${docs.map((d) => `${d.kind}: ${d.path}`).join('\n') || 'None.'}\n</documents>`,
+      this.lessons(task.conversationId),
       ...handovers,
       `<board>\n${this.overview(task.conversationId)}\n</board>`,
       `<task>\n${this.describe(task, true)}\n</task>`
-    ].join('\n\n')
+    ].filter(Boolean).join('\n\n')
   }
 
   call(actor: Actor, name: string, args: unknown): { text: string; isError: boolean } {
@@ -302,6 +331,31 @@ export class Board {
         this.store.saveChecks(id, commands)
         this.store.addMessage(a.conversationId, 'system', `The orchestrator set the project checks: ${commands.map((c: string) => `\`${c}\``).join(', ')}. You can change them in Settings, Tasks.`)
         return 'Saved.'
+      }
+    },
+    {
+      name: 'add_lesson', kinds: ['orchestrator'],
+      description: `Remember one fact about this project for all later requests. Every member reads it in every task, so keep it short and general. The list holds at most ${MAX_LESSONS}.`,
+      schema: { lesson: z.string().trim().min(1).max(300).regex(/^[^\n]*$/, 'Use one line.').describe('What to do, and why. For example: Run pnpm db:generate after a change of the schema, because the tests use the generated client.') },
+      handle: (a, { lesson }) => {
+        const { id, lessons } = this.store.projectOf(a.conversationId)
+        if (lessons.includes(lesson)) throw new BoardError('The list has this lesson already.')
+        if (lessons.length >= MAX_LESSONS) throw new BoardError(`The list is full. First call remove_lesson for the one that helps least.\n${this.lessons(a.conversationId)}`)
+        this.store.saveLessons(id, [...lessons, lesson])
+        this.store.addMessage(a.conversationId, 'system', `New lesson for this project: ${lesson} You can change the lessons in Settings, Tasks.`)
+        return 'Saved.'
+      }
+    },
+    {
+      name: 'remove_lesson', kinds: ['orchestrator'],
+      description: 'Remove a lesson that is no longer true or that another one covers.',
+      schema: { lesson: z.string().trim().min(1).describe('The exact text of the lesson') },
+      handle: (a, { lesson }) => {
+        const { id, lessons } = this.store.projectOf(a.conversationId)
+        if (!lessons.includes(lesson)) throw new BoardError(`There is no such lesson.\n${this.lessons(a.conversationId) || 'The list is empty.'}`)
+        this.store.saveLessons(id, lessons.filter((l) => l !== lesson))
+        this.store.addMessage(a.conversationId, 'system', `Removed a lesson of this project: ${lesson}`)
+        return 'Removed.'
       }
     },
     {
@@ -382,7 +436,7 @@ export class Board {
       schema: { task: z.string(), reason: z.string().min(1) },
       handle: (a, { task: ref, reason }) => {
         const task = this.find(a, ref)
-        if (['in_progress', 'in_review', 'done'].includes(task.status)) throw new BoardError(`${label(task)} is "${task.status}" and cannot be cancelled.`)
+        if (['in_progress', 'in_review', 'signoff', 'done'].includes(task.status)) throw new BoardError(`${label(task)} is "${task.status}" and cannot be cancelled.`)
         this.store.addEvent(task.id, this.actorName(a), 'system', `Cancelled: ${reason}`)
         this.store.updateTask(task.id, { status: 'cancelled' })
         return `${label(task)} cancelled.`
@@ -434,7 +488,7 @@ export class Board {
       schema: { task: z.string(), reason: z.string().min(1) },
       handle: (a, { task: ref, reason }) => {
         const task = this.find(a, ref)
-        if (task.status !== 'done') throw new BoardError(`${label(task)} is not done.`)
+        if (task.status !== 'done' && task.status !== 'signoff') throw new BoardError(`${label(task)} is not finished.`)
         if (this.store.conversation(a.conversationId)!.phase === 'finished') this.store.updateConversation(a.conversationId, { phase: 'running' })
         this.reject(task, this.actorName(a), reason)
         this.store.updateTask(task.id, { parked: true })
@@ -460,7 +514,7 @@ export class Board {
         this.store.addEvent(task.id, this.actorName(a), 'handover', body)
         const unchecked = task.runChecks && !!this.store.projectOf(a.conversationId).checks?.length
         this.store.updateTask(task.id, {
-          status: task.gates.length || unchecked ? 'in_review' : 'done', unchecked, gateIndex: 0, exclusive: false, pendingNote: null
+          status: task.gates.length || unchecked ? 'in_review' : 'signoff', unchecked, gateIndex: 0, exclusive: false, pendingNote: null
         })
         return 'Recorded. End your turn.'
       }
@@ -496,7 +550,7 @@ export class Board {
         this.store.addEvent(task.id, this.actorName(a), 'approved',
           evidence.map((e: { criterion: number; proof: string }) => `${e.criterion}. ${e.proof}`).join('\n'))
         const next = task.gateIndex + 1
-        this.store.updateTask(task.id, { gateIndex: next, exclusive: false, status: next < task.gates.length ? 'in_review' : 'done', pendingNote: null })
+        this.store.updateTask(task.id, { gateIndex: next, exclusive: false, status: next < task.gates.length ? 'in_review' : 'signoff', pendingNote: null })
         return 'Recorded. End your turn.'
       }
     },

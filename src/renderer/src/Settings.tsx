@@ -192,6 +192,21 @@ function Tasks({ settings, change, attempt }: TabProps & { attempt(action: () =>
         ))}
       </section>
     )}
+    {projects.length > 0 && (
+      <section className="group checks">
+        <p className="setting-note">Lessons are facts about a project that every member reads in every task. The orchestrator adds one when a rejection or your correction shows something that a later request needs. Write one lesson per line. Remove a line that is wrong, because a wrong lesson misleads the whole team.</p>
+        {projects.map((p) => (
+          <label key={p.id} className="setting">
+            <span><strong>{p.name}</strong><small className="ellipsis" title={p.path}>{p.path}</small></span>
+            <textarea key={p.lessons.join('\n')} rows={2} className="lessons" defaultValue={p.lessons.join('\n')} placeholder="No lessons yet" aria-label={`Lessons for ${p.name}`}
+              onBlur={(e) => {
+                const lessons = e.target.value.split('\n').map((l) => l.trim()).filter(Boolean)
+                if (lessons.join('\n') !== p.lessons.join('\n')) void attempt(() => api.saveLessons(p.id, lessons).then(load))
+              }} />
+          </label>
+        ))}
+      </section>
+    )}
     </>
   )
 }

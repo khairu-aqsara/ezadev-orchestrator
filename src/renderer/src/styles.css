@@ -193,7 +193,7 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .board { container-type: inline-size; flex: 1; min-height: 0; display: flex; gap: 8px; padding: 8px 14px 14px; overflow-x: auto; }
 .column { --tone: var(--gray); flex: 1 0 142px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 13px; background: var(--lane); }
 .column.progress { --tone: var(--blue); }
-.column.waiting { --tone: var(--violet); } .column.review { --tone: var(--amber); } .column.rejected { --tone: var(--red); } .column.done { --tone: var(--green); }
+.column.waiting { --tone: var(--violet); } .column.review { --tone: var(--amber); } .column.signoff { --tone: var(--accent); } .column.rejected { --tone: var(--red); } .column.done { --tone: var(--green); }
 .column h2 { display: flex; align-items: center; gap: 7px; padding: 11px 12px 9px; font-size: 12.5px; }
 .column h2 svg { color: var(--tone); }
 .count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 10px; text-align: center; font-size: 11px; line-height: 19px; color: var(--tone); background: color-mix(in srgb, var(--tone) 16%, transparent); }
@@ -208,6 +208,11 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .card { flex: none; height: auto; flex-direction: column; align-items: stretch; gap: 8px; text-align: left; white-space: normal; padding: 11px 12px; border-radius: 11px; min-width: 0; font-weight: 400; border-color: transparent; box-shadow: 0 0 0 1px var(--line), var(--shadow); }
 .card:hover:not(:disabled) { border-color: transparent; box-shadow: 0 0 0 1px color-mix(in srgb, var(--tone) 45%, var(--line)), var(--lift); transform: translateY(-1px); }
 .card.live-card { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--tone) 55%, transparent), var(--shadow); }
+.card[draggable='true'] { cursor: grab; }
+.column.target { flex-basis: 142px; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tone) 45%, transparent); } .column.target.over { background: color-mix(in srgb, var(--tone) 16%, var(--lane)); }
+.reject { width: 460px; padding: 20px; border: 0; border-radius: 16px; color: var(--ink); background: var(--raised); box-shadow: 0 0 0 1px var(--line), var(--lift); } .reject::backdrop { background: rgb(0 0 0 / .3); }
+.reject h2 { font-size: 15px; } .reject textarea { width: 100%; margin: 12px 0 8px; padding: 10px 12px; resize: vertical; border: 1px solid var(--line); border-radius: 9px; background: var(--board); } .reject .row { justify-content: flex-end; margin-top: 14px; }
+.signoff-bar { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 10px 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, transparent); } .signoff-bar p { flex: 1; }
 .card.cancelled { opacity: .6; }
 .card-top { display: flex; gap: 6px; align-items: center; min-height: 18px; }
 .seq { margin-right: auto; color: var(--muted); font-size: 11.5px; font-weight: 550; font-variant-numeric: tabular-nums; }
@@ -282,6 +287,10 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .card .run-agent strong { white-space: normal; overflow-wrap: anywhere; } .card .run-agent > .ellipsis { grid-column: 2; }
 .run-agent .agent-mark { width: 15px; height: 15px; font-size: 9px; border-radius: 4px; }
 .run-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.run-tokens { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage { width: 100%; margin-bottom: 14px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.usage :is(th, td) { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; } .usage :is(th, td):first-child { padding-left: 0; text-align: left; }
+.usage :is(th, td):nth-child(2):not(tfoot *) { text-align: left; white-space: normal; } .usage th { color: var(--muted); font-size: 12px; font-weight: 500; } .usage tfoot td { border: 0; font-weight: 600; }
 .run-state.finished svg { color: var(--green); } .run-state.failed { color: var(--red); } .run-state.running { color: var(--blue); } .run-state.running svg { animation: spin 1.1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tool { display: flex; gap: 9px; margin: 4px 0; padding: 6px 10px; border-radius: 9px; background: var(--well); color: var(--muted); overflow: hidden; max-height: 96px; }
@@ -333,7 +342,7 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .role textarea { height: auto; resize: vertical; margin: 8px 0; padding: 10px 12px; line-height: 1.5; }
 .role details .row { justify-content: space-between; }
 .role summary { gap: 5px; color: var(--muted); font-size: 12px; font-weight: 500; } .role summary:hover { color: var(--ink); }
-.role details p { margin-top: 8px; }
+.role details p { margin-top: 8px; } .role details + details { margin-top: 10px; } .role details .check { margin-top: 10px; font-size: 13px; }
 .check { display: flex; gap: 7px; align-items: center; } .check input { accent-color: var(--accent); }
 .picker ul { position: absolute; z-index: 10; top: 100%; left: 0; right: 0; max-height: 270px; overflow-y: auto; margin: 5px 0 0; padding: 5px; list-style: none; color: var(--ink); font-size: 13px; background: var(--raised); border-radius: 12px; box-shadow: 0 0 0 1px var(--line), var(--lift); }
 .picker li { padding: 6px 9px; border-radius: 7px; }
@@ -353,6 +362,7 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .switch::before { content: ''; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: translate .15s; }
 .switch:checked { background: var(--accent); } .switch:checked::before { translate: 16px 0; } .switch:disabled { opacity: .45; }
 .checks { margin-top: 18px; } .checks .setting-note { padding-top: 14px; }
+.checks .lessons { field-sizing: content; min-height: 54px; font-family: inherit; }
 .checks textarea { flex: none; width: 340px; resize: vertical; padding: 8px 11px; font-family: var(--code-font); font-size: 12px; line-height: 1.5; border: 1px solid var(--line); border-radius: 9px; background: var(--board); }
 .setting-note { padding: 0 16px 14px; max-width: 580px; color: var(--muted); }
 .about { display: grid; justify-items: center; margin-bottom: 24px; text-align: center; user-select: text; } .about h2 { margin-top: 8px; font-size: 21px; } .about small { color: var(--muted); }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
@@ -152,4 +152,51 @@ test('a diff that does not fit is named and can be asked for alone', () => {
   const files = [file('a.ts', 30_000), file('b.ts', 30_000)]
   expect(changesText(files)).toContain('b.ts (modified, +1 -0)\nLeft out')
   expect(changesText(files, ['b.ts'])).toContain('x'.repeat(30_000))
+})
+
+const read = (path: string): string => readFileSync(join(dir, path), 'utf8')
+
+test('undo restores changed, new, and deleted files, and keeps earlier edits and the index of the user', async () => {
+  repo()
+  write('old.txt', 'my edit\n'); write('staged.txt', 's\n'); git('add', 'staged.txt')
+  const id = addTask()
+  const run = await begin(id)
+  write('old.txt', 'agent\n'); rmSync(join(dir, 'mine.txt')); mkdirSync(join(dir, 'new/deep'), { recursive: true }); write('new/deep/[a].txt', 'x\n')
+  await end(run)
+  write('other.txt', 'mine, later\n')
+  expect((await changes.undo(id)).sort()).toEqual(['mine.txt', 'new/deep/[a].txt', 'old.txt'])
+  expect([read('old.txt'), read('mine.txt'), read('other.txt'), existsSync(join(dir, 'new'))]).toEqual(['my edit\n', 'mine\n', 'mine, later\n', false])
+  expect(git('diff', '--cached', '--name-only')).toBe('staged.txt')
+})
+
+test('undo refuses to drop later work, and works in reverse order', async () => {
+  write('a.txt', '0\n')
+  const one = addTask('a.txt'), two = addTask('a.txt')
+  const r1 = await begin(one); write('a.txt', '1\n'); write('b.txt', '1\n'); await end(r1)
+  const r2 = await begin(two); write('a.txt', '2\n'); await end(r2)
+  await expect(changes.undo(one)).rejects.toThrow('a.txt (T2)')
+  expect([read('a.txt'), read('b.txt')]).toEqual(['2\n', '1\n'])
+  await changes.undo(two)
+  store.updateTask(two, { undone: true })
+  await changes.undo(one)
+  expect([read('a.txt'), existsSync(join(dir, 'b.txt'))]).toEqual(['0\n', false])
+})
+
+test('undo refuses when the user edited a file between two runs of the task', async () => {
+  const id = addTask('a.txt')
+  const r1 = await begin(id); write('a.txt', '1\n'); await end(r1)
+  write('a.txt', '1\nby hand\n')
+  const r2 = await begin(id); write('a.txt', '1\nby hand\n2\n'); await end(r2)
+  await expect(changes.undo(id)).rejects.toThrow('edited by hand')
+  expect(read('a.txt')).toContain('by hand')
+})
+
+test('undo changes nothing when the old content is gone', async () => {
+  repo()
+  write('old.txt', 'staged once\n'); git('add', 'old.txt')
+  const id = addTask()
+  const run = await begin(id); write('old.txt', 'agent\n'); write('new.txt', 'x\n'); await end(run)
+  git('reset', '-q'); git('prune', '--expire=now')
+  await expect(changes.undo(id)).rejects.toThrow()
+  expect([read('old.txt'), read('new.txt')]).toEqual(['agent\n', 'x\n'])
 })

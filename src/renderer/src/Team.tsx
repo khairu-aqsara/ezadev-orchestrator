@@ -20,7 +20,7 @@ interface Props {
 
 export function Team({ roles, agents, onChange, attempt }: Props) {
   const { options, load } = useAgentOptions()
-  useEffect(() => roles.forEach((r) => load(r.agentId)), [roles])
+  useEffect(() => roles.forEach((r) => { load(r.agentId); if (r.backup) load(r.backup.agentId) }), [roles])
 
   const save = (role: Role) => attempt(async () => {
     await api.saveRole(role)
@@ -28,14 +28,14 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
   })
   const add = () => save({
     id: `role_${Date.now().toString(36)}`, name: 'New role', kind: 'worker', agentId: roles[0]?.agentId ?? '', model: '', effort: '',
-    instructions: '', builtin: false
+    instructions: '', builtin: false, backup: null
   })
 
   return (
     <main className="team">
       <header className="bar drag">
         <div className="titles"><h1>Team</h1></div>
-        <button onClick={() => [...new Set(roles.map((r) => r.agentId))].forEach((id) => load(id, true))}><RefreshCw size={14} />Refresh models</button>
+        <button onClick={() => [...new Set(roles.flatMap((r) => [r.agentId, ...(r.backup ? [r.backup.agentId] : [])]))].forEach((id) => load(id, true))}><RefreshCw size={14} />Refresh models</button>
         <button className="primary" onClick={add}><Plus size={15} />Add role</button>
       </header>
       <div className="team-body">
@@ -60,6 +60,18 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
               </div>
               <AgentFields value={role} agents={agents} known={options[role.agentId]} onRetry={() => load(role.agentId, true)}
                 onPick={({ agentId, model, effort }) => save({ ...role, agentId, model, effort })} />
+              <details>
+                <summary><ChevronRight size={13} className="chevron" />Backup: {role.backup ? agents.find((a) => a.id === role.backup!.agentId)?.label ?? 'not found' : 'none'}</summary>
+                <p className="muted">Takes over when the agent above fails, for example at its usage limit. It starts without the memory of the other one, from the task and the changes so far.</p>
+                <label className="check">
+                  <input type="checkbox" checked={!!role.backup} onChange={(e) => save({
+                    ...role, backup: e.target.checked ? { agentId: (agents.find((a) => a.id !== role.agentId) ?? agents[0])?.id ?? '', model: '', effort: '' } : null
+                  })} />
+                  Use a backup
+                </label>
+                {role.backup && <AgentFields value={role.backup} agents={agents} known={options[role.backup.agentId]} onRetry={() => load(role.backup!.agentId, true)}
+                  onPick={(backup) => save({ ...role, backup })} />}
+              </details>
               <details>
                 <summary><ChevronRight size={13} className="chevron" />Role instructions</summary>
                 <p className="muted">Added on top of the agent's CLAUDE.md. It does not replace it.</p>

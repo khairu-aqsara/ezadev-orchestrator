@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
-  Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Task, TaskEvent
+  Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Task, TaskEvent, Usage, UsageRow
 } from '../shared/types.ts'
 
 const SCHEMA = `
@@ -50,15 +50,17 @@ CREATE INDEX IF NOT EXISTS task_events_task ON task_events (taskId);
 
 type Row = Record<string, any>
 const now = (): string => new Date().toISOString()
-const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files', 'orchestrator'])
+const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files', 'orchestrator', 'lessons'])
 /** Columns that came after the first version. */
 const ADDED_COLUMNS = {
-  projects: { checks: "TEXT NOT NULL DEFAULT 'null'", skipIndex: 'INTEGER NOT NULL DEFAULT 0' },
+  projects: { checks: "TEXT NOT NULL DEFAULT 'null'", skipIndex: 'INTEGER NOT NULL DEFAULT 0', lessons: "TEXT NOT NULL DEFAULT '[]'" },
   tasks: {
     files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0',
-    runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0'
+    runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0', undone: 'INTEGER NOT NULL DEFAULT 0'
   },
   conversations: { orchestrator: 'TEXT' },
+  runs: { tokens: 'INTEGER NOT NULL DEFAULT 0', cachedTokens: 'INTEGER NOT NULL DEFAULT 0', outputTokens: 'INTEGER NOT NULL DEFAULT 0' },
+  roles: { backup: "TEXT NOT NULL DEFAULT 'null'" },
   messages: { attachments: "TEXT NOT NULL DEFAULT '[]'" },
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
 }
@@ -88,13 +90,15 @@ export interface RunChanges {
 const CHANGES = 'SELECT c.*, r.conversationId, r.taskId FROM run_changes c JOIN runs r ON r.id = c.runId'
 const toChanges = (r: Row): RunChanges => ({ ...r, paths: JSON.parse(r.paths) }) as RunChanges
 
+const toProject = (r: Row): Omit<Project, 'conversations'> =>
+  ({ ...r, checks: JSON.parse(r.checks), lessons: JSON.parse(r.lessons), skipIndex: !!r.skipIndex }) as Project
 const toConversation = (r: Row): Conversation => ({ ...r, orchestrator: JSON.parse(r.orchestrator) }) as Conversation
 const withAttachments = <T>(r: Row): T => ({ ...r, attachments: JSON.parse(r.attachments) }) as T
 
 const toTask = (r: Row): Task =>
   ({
     ...r, criteria: JSON.parse(r.criteria), gates: JSON.parse(r.gates), dependsOn: JSON.parse(r.dependsOn), files: JSON.parse(r.files),
-    parked: !!r.parked, exclusive: !!r.exclusive, runChecks: !!r.runChecks, unchecked: !!r.unchecked
+    parked: !!r.parked, exclusive: !!r.exclusive, runChecks: !!r.runChecks, unchecked: !!r.unchecked, undone: !!r.undone
   }) as Task
 
 export class Store {
@@ -152,7 +156,7 @@ export class Store {
       'SELECT id, projectId, title, phase, createdAt FROM conversations ORDER BY id DESC'
     )
     return this.all<Row>('SELECT * FROM projects ORDER BY name COLLATE NOCASE').map((p) => ({
-      ...p, checks: JSON.parse(p.checks), skipIndex: !!p.skipIndex,
+      ...toProject(p),
       conversations: conversations.filter((c) => c.projectId === p.id)
     }) as Project)
   }
@@ -170,13 +174,17 @@ export class Store {
     this.run('UPDATE projects SET checks = ? WHERE id = ?', JSON.stringify(checks), projectId)
   }
 
+  saveLessons(projectId: number, lessons: string[]): void {
+    this.patch('projects', projectId, { lessons })
+  }
+
   skipIndex(projectId: number): void {
     this.run('UPDATE projects SET skipIndex = 1 WHERE id = ?', projectId)
   }
 
   projectOf(conversationId: number): Omit<Project, 'conversations'> {
     const row = this.get<Row>('SELECT p.* FROM projects p JOIN conversations c ON c.projectId = p.id WHERE c.id = ?', conversationId)!
-    return { ...row, checks: JSON.parse(row.checks), skipIndex: !!row.skipIndex } as Project
+    return toProject(row)
   }
 
   createConversation(projectId: number): number {
@@ -291,6 +299,17 @@ export class Store {
     this.run('UPDATE runs SET model = ? WHERE id = ?', model, id)
   }
 
+  addUsage(id: number, u: Usage): void {
+    this.run('UPDATE runs SET tokens = tokens + ?, cachedTokens = cachedTokens + ?, outputTokens = outputTokens + ? WHERE id = ?',
+      u.tokens, u.cachedTokens, u.outputTokens, id)
+  }
+
+  usage(conversationId: number): UsageRow[] {
+    return this.all(
+      `SELECT roleId, agentLabel, model, COUNT(*) AS runs, SUM(tokens) AS tokens, SUM(cachedTokens) AS cachedTokens, SUM(outputTokens) AS outputTokens
+       FROM runs WHERE conversationId = ? AND tokens > 0 GROUP BY roleId, agentLabel, model ORDER BY SUM(tokens - cachedTokens) DESC`, conversationId)
+  }
+
   endRun(id: number, status: Run['status'], error: string | null = null): void {
     this.run('UPDATE runs SET status = ?, error = ?, endedAt = ? WHERE id = ?', status, error, now(), id)
   }
@@ -336,6 +355,15 @@ export class Store {
     return this.all<Row>(`${CHANGES} WHERE r.conversationId = ? ORDER BY c.runId`, conversationId).map(toChanges)
   }
 
+  /** Tasks of the project that changed a file after a run, for example "T5". */
+  laterTasks(runId: number, path: string): string[] {
+    return this.all<{ seq: number }>(
+      `SELECT DISTINCT t.id, t.seq FROM run_changes x JOIN runs r ON r.id = x.runId JOIN tasks t ON t.id = r.taskId
+       JOIN conversations c ON c.id = r.conversationId, runs me JOIN conversations mc ON mc.id = me.conversationId
+       WHERE me.id = ? AND r.id > me.id AND c.projectId = mc.projectId AND t.id IS NOT me.taskId AND NOT t.undone
+         AND EXISTS (SELECT 1 FROM json_each(x.paths) WHERE value = ?)`, runId, path).map((t) => `T${t.seq}`)
+  }
+
   openChanges(): RunChanges[] {
     return this.all<Row>(`${CHANGES} WHERE c.end IS NULL ORDER BY c.runId`).map(toChanges)
   }
@@ -356,13 +384,15 @@ export class Store {
   /** Work that a crash or a quit cut off. The user resumes it from the board. */
   recoverInterrupted(): void {
     this.run("UPDATE runs SET status = 'cancelled', endedAt = ? WHERE status = 'running'", now())
-    this.run("UPDATE conversations SET phase = 'paused' WHERE phase = 'running'")
+    // A request that only waits for the user has no work to resume.
+    this.run(`UPDATE conversations SET phase = 'paused' WHERE phase = 'running'
+      AND EXISTS (SELECT 1 FROM tasks t WHERE t.conversationId = conversations.id AND t.status NOT IN ('signoff', 'done', 'cancelled'))`)
   }
 
   // Team and cache
 
   roles(): Role[] {
-    return this.all<Row>('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, builtin: !!r.builtin }) as Role)
+    return this.all<Row>('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, builtin: !!r.builtin, backup: JSON.parse(r.backup) }) as Role)
   }
 
   role(id: string): Role | undefined {
@@ -371,10 +401,10 @@ export class Store {
 
   saveRole(r: Role): void {
     this.run(
-      `INSERT INTO roles (id, name, kind, agentId, model, effort, instructions, builtin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO roles (id, name, kind, agentId, model, effort, instructions, builtin, backup) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind, agentId = excluded.agentId,
-         model = excluded.model, effort = excluded.effort, instructions = excluded.instructions`,
-      r.id, r.name, r.kind, r.agentId, r.model, r.effort, r.instructions, r.builtin ? 1 : 0
+         model = excluded.model, effort = excluded.effort, instructions = excluded.instructions, backup = excluded.backup`,
+      r.id, r.name, r.kind, r.agentId, r.model, r.effort, r.instructions, r.builtin ? 1 : 0, JSON.stringify(r.backup)
     )
   }
 

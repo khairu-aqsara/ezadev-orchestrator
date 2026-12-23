@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { isCovered } from '../shared/scope.ts'
 import type { ChangeSet, FileChange } from '../shared/types.ts'
-import type { Store } from './db.ts'
+import type { RunChanges, Store } from './db.ts'
 
 /** Folders that a project without a .gitignore would otherwise add to each snapshot. */
 const EXCLUDED = 'node_modules/\n.venv/\n__pycache__/\n.DS_Store\n'
@@ -64,10 +64,14 @@ export class Changes {
     return this.git(project.path, [`--git-dir=${this.storeDir(project.id)}`, '--work-tree=.', ...args], input)
   }
 
-  private snapshot(project: { id: number; path: string }): Promise<string> {
-    const next = (this.queues.get(project.id) ?? Promise.resolve()).catch(() => {}).then(() => this.takeSnapshot(project))
-    this.queues.set(project.id, next)
+  private queue<T>(projectId: number, job: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(projectId) ?? Promise.resolve()).catch(() => {}).then(job)
+    this.queues.set(projectId, next)
     return next
+  }
+
+  private snapshot(project: { id: number; path: string }): Promise<string> {
+    return this.queue(project.id, () => this.takeSnapshot(project))
   }
 
   private async takeSnapshot(project: { id: number; path: string }): Promise<string> {
@@ -124,15 +128,19 @@ export class Changes {
     }
   }
 
-  async end(runId: number): Promise<void> {
+  /** Returns the files that changed during the run. */
+  async end(runId: number): Promise<string[]> {
     const row = this.store.openChanges().find((r) => r.runId === runId)
-    if (!row) return
+    if (!row) return []
     try {
       const project = this.store.projectOf(row.conversationId)
       const end = await this.snapshot(project)
-      this.store.endChanges(runId, end, await this.changedPaths(project, runId, row.base, end))
+      const paths = await this.changedPaths(project, runId, row.base, end)
+      this.store.endChanges(runId, end, paths)
+      return paths
     } catch (e) {
       console.error('No snapshot after the run:', (e as Error).message)
+      return []
     }
   }
 
@@ -215,11 +223,82 @@ export class Changes {
   }
 
   private async blobs(options: string[], cwd: string, tree: string, paths: string[]): Promise<Map<string, string>> {
-    const out = await this.git(cwd, [...options, 'ls-tree', '-z', tree, '--', ...paths]).catch(() => '')
+    return this.entries(options, cwd, tree, paths).catch(() => new Map())
+  }
+
+  private async entries(options: string[], cwd: string, tree: string, paths: string[]): Promise<Map<string, string>> {
+    const out = await this.git(cwd, [...options, 'ls-tree', '-z', tree, '--', ...paths])
     return new Map(out.split('\0').filter(Boolean).map((line) => {
       const [info, path] = [line.slice(0, line.indexOf('\t')), line.slice(line.indexOf('\t') + 1)]
       return [path, info] // Mode, type, and hash. A change of the mode is a change too.
     }))
+  }
+
+  /**
+   * Puts the files of a task back as they were before it, and returns them. It refuses when a file holds later work,
+   * because that work would be lost.
+   */
+  async undo(taskId: number): Promise<string[]> {
+    const { conversationId } = this.store.task(taskId)!
+    const project = this.store.projectOf(conversationId)
+    const rows = this.store.changes(conversationId).filter((r) => r.taskId === taskId)
+    if (rows.some((r) => !r.end)) throw new Error('The record of this task is not complete, so the app cannot undo it.')
+    const paths = [...new Set(rows.flatMap((r) => r.paths))]
+    if (!paths.length) throw new Error('This task has not changed any files.')
+
+    return this.queue(project.id, async () => {
+      const now = await this.takeSnapshot(project)
+      const trees = new Map<string, Map<string, string>>()
+      // A tree that cannot be read must stop the undo. Without its entries, each file would look new and be deleted.
+      for (const tree of new Set([now, ...rows.flatMap((r) => [r.base, r.end!])]))
+        trees.set(tree, await this.entries(['--git-dir=' + this.storeDir(project.id)], project.path, tree, paths))
+      const at = (tree: string, path: string): string | undefined => trees.get(tree)!.get(path)
+
+      const first = new Map<string, RunChanges>()
+      const changedLater = paths.filter((path) => {
+        const own = rows.filter((r) => r.paths.includes(path))
+        first.set(path, own[0])
+        // Nobody else touched the file between the runs of the task, and nobody did since.
+        return own.some((r, i) => at(r.end!, path) !== at(own[i + 1]?.base ?? now, path))
+      })
+      if (changedLater.length) {
+        const list = changedLater.map((path) => `${path} (${this.store.laterTasks(first.get(path)!.runId, path).join(', ') || 'edited by hand or by a command'})`)
+        throw new Error(`Nothing was undone, because these files changed again after this task: ${list.join(', ')}. Undo the later task first, or change the files by hand.`)
+      }
+
+      const before = (path: string): string | undefined => at(first.get(path)!.base, path)
+      const present = paths.filter((path) => / blob /.test(before(path) ?? ''))
+      const added = paths.filter((path) => !present.includes(path))
+      if (added.some((path) => / commit /.test(before(path) ?? at(now, path) ?? ''))) throw new Error('This task changed a nested repository, so the app cannot undo it.')
+      if (present.length) {
+        const found = await this.snapshots(project, ['cat-file', '--batch-check'], present.map((path) => before(path)!.split(' ')[2]).join('\n') + '\n')
+        if (/ missing$/m.test(found)) throw new Error('A cleanup of the repository removed the old content, so the app cannot undo this task.')
+      }
+      try {
+        for (const path of added) this.remove(project.path, path)
+        for (const base of new Set(present.map((path) => first.get(path)!.base)))
+          await this.checkout(project, base, present.filter((path) => first.get(path)!.base === base))
+      } catch (e) {
+        await this.checkout(project, now, paths.filter((path) => / blob /.test(at(now, path) ?? ''))).catch(() => {})
+        throw e
+      }
+      return paths
+    })
+  }
+
+  private async checkout(project: { id: number; path: string }, tree: string, paths: string[]): Promise<void> {
+    // A global hook of the user must not run for a store of the app.
+    if (paths.length) await this.snapshots(project, ['-c', 'core.hooksPath=/dev/null', 'checkout', '-q', tree, '--pathspec-from-file=-', '--pathspec-file-nul'], paths.join('\0'))
+  }
+
+  /** Deletes a file and the folders that are empty without it. */
+  private remove(root: string, path: string): void {
+    rmSync(join(root, path), { force: true })
+    try {
+      for (let folder = dirname(path); folder !== '.'; folder = dirname(folder)) rmdirSync(join(root, folder))
+    } catch {
+      // The folder still has other files.
+    }
   }
 
   /** Commits only the given files. Other changes, also staged ones, stay as they are. */

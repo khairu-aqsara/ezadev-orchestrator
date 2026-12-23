@@ -58,7 +58,7 @@ export function Changes({ snapshot, task, attempt }: Props) {
   // A file with earlier edits of the user starts without a check mark, because a commit takes those edits too.
   const isChosen = (f: FileChange): boolean => choices[f.path] ?? !f.mixed
   const chosen = files.filter((f) => ready(f) && isChosen(f))
-  const written = files.filter((f) => comments[f.path]?.trim() && owner(f)?.status === 'done')
+  const written = files.filter((f) => comments[f.path]?.trim() && ['signoff', 'done'].includes(owner(f)?.status ?? ''))
   const receivers = [...new Set(written.map((f) => owner(f)!))]
   const act = async (action: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
@@ -66,6 +66,7 @@ export function Changes({ snapshot, task, attempt }: Props) {
     setBusy(false)
     await load()
   }
+  const undo = () => confirm(`Undo T${task!.seq}? Its files go back to their content before this task. Work of other tasks that relies on it can break.`) && act(() => api.undoTask(task!.id))
   const sendBack = () => act(async () => {
     await api.sendBack(conversation.id, receivers.map((t) => ({
       taskId: t.id, text: written.filter((f) => owner(f) === t).map((f) => `- ${f.path}: ${comments[f.path].trim()}`).join('\n')
@@ -82,14 +83,19 @@ export function Changes({ snapshot, task, attempt }: Props) {
         <File key={f.path} file={f} task={task ? undefined : owner(f)}
           chosen={!task && branch && ready(f) ? isChosen(f) : null}
           onChoose={(on) => setChoices((c) => ({ ...c, [f.path]: on }))}
-          comment={comments[f.path]} onComment={owner(f)?.status === 'done' ? (text) => setComments((c) => ({ ...c, [f.path]: text })) : null} />
+          comment={comments[f.path]} onComment={['signoff', 'done'].includes(owner(f)?.status ?? '') ? (text) => setComments((c) => ({ ...c, [f.path]: text })) : null} />
       ))}
       {written.length > 0 ? (
         <footer className="changes-bar">
           <p>{count(written.length, 'comment')} for {receivers.map((t) => `T${t.seq}`).join(', ')}. The assignee fixes it, then the gates check again.</p>
           <button className="primary" disabled={busy} onClick={sendBack}><Undo2 size={14} />Send back</button>
         </footer>
-      ) : !task && (branch ? files.some((f) => !f.committed) && (
+      ) : task ? ['signoff', 'done', 'cancelled', 'blocked'].includes(task.status) && (
+        <footer className="changes-bar">
+          <p>{task.undone ? 'You undid this task. These changes are no longer in the project.' : 'Undo puts these files back as they were before this task.'}</p>
+          {!task.undone && <button disabled={busy} onClick={undo}><Undo2 size={14} />Undo this task</button>}
+        </footer>
+      ) : (branch ? files.some((f) => !f.committed) && (
         <form className="changes-bar" onSubmit={(e) => { e.preventDefault(); void act(() => api.commit(conversation.id, chosen.map((f) => f.path), message.trim())) }}>
           <input value={message} aria-label="Commit message" placeholder="Commit message" onChange={(e) => setMessage(e.target.value)} />
           <button className="primary" disabled={busy || !chosen.length || !message.trim()} title={`Commits to ${branch}. It does not push.`}>

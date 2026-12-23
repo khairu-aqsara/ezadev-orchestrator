@@ -6,6 +6,8 @@ export type TaskStatus =
   | 'needs_discussion'
   | 'blocked'
   | 'in_review'
+  /** All gates approved. Only the user moves it on, to done or to rejected. */
+  | 'signoff'
   | 'rejected'
   | 'done'
   | 'cancelled'
@@ -43,6 +45,8 @@ export interface Role extends AgentChoice {
   kind: 'orchestrator' | 'worker' | 'gate'
   instructions: string
   builtin: boolean
+  /** Takes over after the agent of the role failed. Null for none. */
+  backup: AgentChoice | null
 }
 
 export interface Project {
@@ -51,6 +55,8 @@ export interface Project {
   path: string
   /** Commands that the app runs after each handover, for example a type check and the tests. Null until someone sets them. */
   checks: string[] | null
+  /** What earlier requests taught about this project. Each task brief shows them. */
+  lessons: string[]
   /** The user does not want a CodeGraph index for this project. */
   skipIndex: boolean
   conversations: ConversationSummary[]
@@ -117,6 +123,8 @@ export interface Task {
   runChecks: boolean
   /** Handed over, and the app has not finished the checks of the project yet. */
   unchecked: boolean
+  /** The user took its changes out of the project again. */
+  undone: boolean
   rejections: number
   sessionId: string | null
   sessionAgent: string | null
@@ -134,7 +142,21 @@ export interface TaskEvent {
   createdAt: string
 }
 
-export interface Run {
+/** Tokens of agent turns. The total includes those that the provider read from its cache. */
+export interface Usage {
+  tokens: number
+  cachedTokens: number
+  outputTokens: number
+}
+
+export interface UsageRow extends Usage {
+  roleId: string
+  agentLabel: string
+  model: string
+  runs: number
+}
+
+export interface Run extends Usage {
   id: number
   conversationId: number
   taskId: number | null
@@ -228,6 +250,10 @@ export interface Snapshot {
   activeRuns: (Run & { latest: string | null })[]
   approvals: Approval[]
   documents: Document[]
+  /** By role, agent, and model. */
+  usage: UsageRow[]
+  /** Continues the conversation now, because the chosen agent failed. */
+  backup: AgentChoice | null
 }
 
 export interface TaskDetail {
@@ -241,6 +267,7 @@ export interface Api {
   addProject(): Promise<Project | null>
   removeProject(id: number): Promise<void>
   saveChecks(projectId: number, checks: string[]): Promise<void>
+  saveLessons(projectId: number, lessons: string[]): Promise<void>
   createConversation(projectId: number): Promise<number>
   removeConversation(id: number): Promise<void>
   snapshot(conversationId: number): Promise<Snapshot>
@@ -263,6 +290,9 @@ export interface Api {
   /** Returns the short hash of the commit. */
   commit(conversationId: number, paths: string[], message: string): Promise<string>
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
+  signOff(taskId: number): Promise<void>
+  /** Puts the files of a task back as they were before it. */
+  undoTask(taskId: number): Promise<void>
   settings(): Promise<Settings>
   tools(): Promise<Tools>
   fonts(): Promise<Fonts>

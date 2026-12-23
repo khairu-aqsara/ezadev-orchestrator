@@ -1,16 +1,18 @@
-import { Check, CornerDownRight, FileDiff, FileLock2, ListChecks, MessageCircleQuestion, OctagonAlert, Pause, Play, Undo2 } from 'lucide-react'
-import { isStarted, overlaps } from '../../shared/scope.ts'
+import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react'
+import { Check, CornerDownRight, FileDiff, FileLock2, Gauge, ListChecks, MessageCircleQuestion, OctagonAlert, Pause, Play, Undo2 } from 'lucide-react'
+import { isSettled, isStarted, overlaps } from '../../shared/scope.ts'
 import type { Agent, Role, Snapshot, Task, TaskStatus } from '../../shared/types.ts'
 import { api } from './api.ts'
 import type { Panel } from './App.tsx'
-import { ChangesPanel, DocumentPanel, TaskPanel } from './Panels.tsx'
-import { COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, RunAgent, ToolIcon } from './visuals.tsx'
+import { ChangesPanel, DocumentPanel, TaskPanel, UsagePanel } from './Panels.tsx'
+import { COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, RunAgent, ToolIcon, newTokens, short } from './visuals.tsx'
 
 const COLUMNS: { name: string; tone: string; statuses: TaskStatus[]; optional?: boolean }[] = [
   { name: 'Todo', tone: 'todo', statuses: ['todo'] },
   { name: 'In Progress', tone: 'progress', statuses: ['in_progress'] },
   { name: 'Waiting', tone: 'waiting', statuses: ['needs_discussion', 'blocked'], optional: true },
   { name: 'On Review', tone: 'review', statuses: ['in_review'] },
+  { name: 'Sign-off', tone: 'signoff', statuses: ['signoff'] },
   { name: 'Rejected', tone: 'rejected', statuses: ['rejected'] },
   { name: 'Done', tone: 'done', statuses: ['done', 'cancelled'] }
 ]
@@ -29,6 +31,12 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
   const counted = tasks.filter((t) => t.status !== 'cancelled')
   const done = counted.filter((t) => t.status === 'done').length
   const open = done < counted.length
+  const [dragged, setDragged] = useState<Task | null>(null)
+  const [rejecting, setRejecting] = useState<Task | null>(null)
+  const signOff = (task: Task) => attempt(() => api.signOff(task.id))
+  /** What a drop on a column does with the dragged task. Other columns take nothing. */
+  const drops: Record<string, (task: Task) => unknown> = { done: signOff, rejected: setRejecting }
+  const tokens = snapshot.usage.reduce((n, u) => n + newTokens(u), 0)
 
   return (
     <aside className="board-pane">
@@ -41,6 +49,7 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
             </span>
           )}
         </div>
+        {tokens > 0 && <button title="Tokens of this request, by member and model" onClick={() => onPanel({ type: 'usage' })}><Gauge size={14} />{short(tokens)} tokens</button>}
         {tasks.length > 0 && <button onClick={() => onPanel({ type: 'changes' })}><FileDiff size={14} />Changes</button>}
         {conversation.phase === 'running' && open && <button onClick={() => attempt(() => api.pauseWork(conversation.id))}><Pause size={14} />Pause</button>}
         {conversation.phase === 'paused' && open && <button className="primary" onClick={() => attempt(() => api.startWork(conversation.id))}><Play size={14} />Resume</button>}
@@ -60,10 +69,15 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
               if (column.optional && !items.length) return null
               const Icon = COLUMN_ICONS[column.tone]
               return (
-                <section key={column.name} className={`column ${column.tone} ${items.length ? '' : 'vacant'}`}>
+                <section key={column.name} className={`column ${column.tone} ${items.length ? '' : 'vacant'} ${dragged && drops[column.tone] ? 'target' : ''}`}
+                  {...(dragged && drops[column.tone] && {
+                    onDragOver: (e: DragEvent) => { e.preventDefault(); e.currentTarget.classList.add('over') },
+                    onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.classList.remove('over') },
+                    onDrop: (e: DragEvent) => { e.preventDefault(); e.currentTarget.classList.remove('over'); setDragged(null); drops[column.tone](dragged) }
+                  })}>
                   <h2><Icon size={15} /><span>{column.name}</span>{items.length > 0 && <span className="count">{items.length}</span>}</h2>
                   <div className="cards">
-                    {items.map((t) => <Card key={t.id} task={t} snapshot={snapshot} roles={roles} agents={agents} onOpen={() => onPanel({ type: 'task', id: t.id })} />)}
+                    {items.map((t) => <Card key={t.id} task={t} snapshot={snapshot} roles={roles} agents={agents} onOpen={() => onPanel({ type: 'task', id: t.id })} onDrag={setDragged} />)}
                   </div>
                 </section>
               )
@@ -71,10 +85,31 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
           </div>
         </>
       )}
-      {panel?.type === 'task' && <TaskPanel key={panel.id} taskId={panel.id} snapshot={snapshot} roles={roles} agents={agents} attempt={attempt} onClose={() => onPanel(null)} />}
+      {panel?.type === 'task' && <TaskPanel key={panel.id} taskId={panel.id} snapshot={snapshot} roles={roles} agents={agents} attempt={attempt} onSignOff={signOff} onReject={setRejecting} onClose={() => onPanel(null)} />}
       {panel?.type === 'changes' && <ChangesPanel snapshot={snapshot} attempt={attempt} onClose={() => onPanel(null)} />}
+      {panel?.type === 'usage' && <UsagePanel usage={snapshot.usage} roles={roles} agents={agents} onClose={() => onPanel(null)} />}
       {panel?.type === 'document' && <DocumentPanel conversationId={conversation.id} kind={panel.kind} onClose={() => onPanel(null)} />}
+      {rejecting && <RejectDialog task={rejecting} onClose={() => setRejecting(null)}
+        onReject={(text) => attempt(() => api.sendBack(conversation.id, [{ taskId: rejecting.id, text }]))} />}
     </aside>
+  )
+}
+
+/** The assignee gets the reason, so a rejection needs one. */
+function RejectDialog({ task, onReject, onClose }: { task: Task; onReject(text: string): Promise<void>; onClose(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [text, setText] = useState('')
+  useEffect(() => dialog.current?.showModal(), [])
+  const submit = (e: FormEvent) => { e.preventDefault(); void onReject(text.trim()); onClose() }
+  return (
+    <dialog ref={dialog} className="reject" onClose={onClose} aria-label={`Reject T${task.seq}`}>
+      <form onSubmit={submit}>
+        <h2>Reject T{task.seq} {task.title}</h2>
+        <textarea autoFocus rows={4} value={text} aria-label="What must change" placeholder="What must change?" onChange={(e) => setText(e.target.value)} />
+        <p className="muted">The assignee gets this text and fixes the task. Then the checks and the gates run again.</p>
+        <div className="row"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={!text.trim()}><Undo2 size={14} />Reject</button></div>
+      </form>
+    </dialog>
   )
 }
 
@@ -102,20 +137,22 @@ function TeamStrip({ snapshot, roles, onPanel }: Pick<Props, 'snapshot' | 'roles
   )
 }
 
-function Card({ task, snapshot, roles, agents, onOpen }: { task: Task; snapshot: Snapshot; roles: Role[]; agents: Agent[]; onOpen(): void }) {
+function Card({ task, snapshot, roles, agents, onOpen, onDrag }: { task: Task; snapshot: Snapshot; roles: Role[]; agents: Agent[]; onOpen(): void; onDrag(task: Task | null): void }) {
   const run = snapshot.activeRuns.find((r) => r.taskId === task.id)
   const waitsFor = task.status === 'todo'
-    ? snapshot.tasks.filter((t) => task.dependsOn.includes(t.seq) && t.status !== 'done' && t.status !== 'cancelled') : []
+    ? snapshot.tasks.filter((t) => task.dependsOn.includes(t.seq) && !isSettled(t)) : []
   // Work that could go on, but another task has its files.
   const holders = snapshot.conversation.phase === 'running' && !run && !waitsFor.length && (task.status === 'todo' || task.parked)
     ? snapshot.tasks.filter((t) => t.id !== task.id && isStarted(t) && !t.parked && (!t.files.length || !task.files.length || overlaps(t.files, task.files))) : []
   const line = lastLine(run?.latest ?? null)
   return (
-    <button className={`card ${task.status} ${run ? 'live-card' : ''}`} onClick={onOpen} style={{ viewTransitionName: `card-${task.id}` }}>
+    <button className={`card ${task.status} ${run ? 'live-card' : ''}`} onClick={onOpen} draggable={task.status === 'signoff' && !run}
+      title={task.status === 'signoff' ? 'Drag to Done to accept it, or to Rejected to send it back' : undefined}
+      onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; onDrag(task) }} onDragEnd={() => onDrag(null)} style={{ viewTransitionName: `card-${task.id}` }}>
       <span className="card-top">
         <span className="seq">T{task.seq}</span>
         {task.rejections > 0 && <span className="tag rejected" title={`Rejected ${task.rejections} times`}><Undo2 size={11} />{task.rejections}</span>}
-        {task.status === 'cancelled' && <span className="tag">Cancelled</span>}
+        {task.status === 'cancelled' && <span className="tag">{task.undone ? 'Undone' : 'Cancelled'}</span>}
         {task.status === 'in_review' && task.unchecked && <span className="tag" title="The app runs the checks of the project">Checks</span>}
         {task.status === 'needs_discussion' && <span className="tag waiting"><MessageCircleQuestion size={11} />Question</span>}
         {task.status === 'blocked' && <span className="tag rejected"><OctagonAlert size={11} />Blocked</span>}
@@ -142,8 +179,8 @@ function Card({ task, snapshot, roles, agents, onOpen }: { task: Task; snapshot:
 /** The people a task passes through: its assignee, then each gate. */
 export function Track({ task, roles, running, named = false }: { task: Task; roles: Role[]; running: boolean; named?: boolean }) {
   const stops = [task.roleId, ...task.gates]
-  const handedOver = task.status === 'in_review' || task.status === 'done'
-  const at = task.status === 'done' ? stops.length : handedOver ? task.gateIndex + 1 : 0
+  const handedOver = ['in_review', 'signoff', 'done'].includes(task.status)
+  const at = task.status === 'signoff' || task.status === 'done' ? stops.length : handedOver ? task.gateIndex + 1 : 0
   return (
     <span className={`track ${named ? 'named' : ''}`}>
       {stops.map((id, i) => {

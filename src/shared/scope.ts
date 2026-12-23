@@ -15,5 +15,8 @@ export const overlaps = (a: string[], b: string[]): boolean =>
 
 export const isCovered = (file: string, files: string[]): boolean => files.some((f) => covers(base(f), base(file)))
 
+/** The team has nothing left to do on the task. Tasks that depend on it can start, also before the user signs it off. */
+export const isSettled = (t: Task): boolean => ['signoff', 'done', 'cancelled'].includes(t.status)
+
 /** Work on the task has begun and is not finished, so its files are in an unfinished state. */
-export const isStarted = (t: Task): boolean => !['todo', 'done', 'cancelled'].includes(t.status)
+export const isStarted = (t: Task): boolean => t.status !== 'todo' && !isSettled(t)
