@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
-import type { Api, Approval, SettingsTab } from '../shared/types.ts'
+import type { Api, Approval, PlanLimit, SettingsTab } from '../shared/types.ts'
 import { clean, LocalAgents, loginShellEnv } from './agents.ts'
 import { Attachments } from './attachments.ts'
 import { Board } from './board.ts'
@@ -271,6 +271,19 @@ async function start(): Promise<void> {
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
     signOff: async (id) => engineRef.signOff(id),
     undoTask: (id) => engineRef.undoTask(id),
+    async spending() {
+      const midnight = new Date(), weekAgo = new Date()
+      midnight.setHours(0, 0, 0, 0)
+      weekAgo.setDate(weekAgo.getDate() - 7)
+      return {
+        today: store.spentSince(midnight), week: store.spentSince(weekAgo),
+        limits: agents.agents.flatMap((a) => {
+          // After a reset the old number is wrong, and the next run brings a new one.
+          const windows = (store.cached<PlanLimit['windows']>(`limits:${a.id}`) ?? []).filter((w) => w.resetsAt > Date.now())
+          return windows.length ? [{ agentLabel: a.label, windows }] : []
+        })
+      }
+    },
     settings: async () => store.settings(),
     fonts: installedFonts,
     tools: () => agents.tools(),

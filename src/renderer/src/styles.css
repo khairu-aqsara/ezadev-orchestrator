@@ -111,6 +111,12 @@ img.agent-mark { background: none; object-fit: contain; }
 .phase-icon { display: grid; color: var(--gray); }
 .phase-icon.running { color: var(--blue); } .phase-icon.paused { color: var(--amber); } .phase-icon.finished { color: var(--green); }
 .sidebar[inert] { opacity: 0; }
+.sidebar .spending { margin: 8px 0; padding: 10px; border-radius: 10px; font-size: 12px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.spending dl { margin: 0; display: grid; gap: 4px; } .spending dl > div { display: flex; justify-content: space-between; } .spending dt, .spending dd span, .limits { color: var(--muted); }
+.spending dd { margin: 0; display: flex; gap: 8px; } .spending dd span { min-width: 82px; text-align: right; } .spending strong { font-weight: 600; }
+.limits { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line); display: grid; gap: 4px; } .limits p { color: var(--ink); font-weight: 550; }
+.limit { display: grid; grid-template-columns: 48px 1fr 34px; gap: 8px; align-items: center; } .limit > :last-child { text-align: right; } .limit .meter { width: auto; }
+.limit.high .meter > span { background: var(--amber); } .limit.full .meter > span { background: var(--red); }
 .side-foot { gap: 4px; } .side-foot .icon { width: 34px; height: 42px; }
 .nav-item { height: 34px; margin-bottom: 2px; justify-content: flex-start; gap: 9px; border: 0; background: none; }
 .nav-item.active { background: light-dark(#ffffffd9, #ffffff17); box-shadow: 0 1px 2px #0000000f; }

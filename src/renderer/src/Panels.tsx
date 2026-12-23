@@ -9,7 +9,7 @@ import { Changes } from './Changes.tsx'
 import { Track } from './BoardPane.tsx'
 import { DOCUMENTS } from './Chat.tsx'
 import { Markdown } from './Markdown.tsx'
-import { Elapsed, newTokens, RoleAvatar, RunAgent, short, ToolIcon } from './visuals.tsx'
+import { Elapsed, money, newTokens, RoleAvatar, RunAgent, short, ToolIcon } from './visuals.tsx'
 
 const EVENTS: Record<TaskEvent['type'], { verb: string; icon: LucideIcon }> = {
   comment: { verb: 'commented', icon: MessageSquare }, handover: { verb: 'handed over', icon: PackageCheck },
@@ -55,9 +55,9 @@ export function ChangesPanel({ snapshot, attempt, onClose }: { snapshot: Snapsho
 export function UsagePanel({ usage, roles, agents, onClose }: { usage: UsageRow[]; roles: Role[]; agents: Agent[]; onClose(): void }) {
   const sum = (pick: (u: UsageRow) => number): string => short(usage.reduce((n, u) => n + pick(u), 0))
   return (
-    <Shell icon={Gauge} title="Tokens" onClose={onClose}>
+    <Shell icon={Gauge} title="Cost and tokens" onClose={onClose}>
       <table className="usage">
-        <thead><tr><th>Member</th><th>Agent and model</th><th>Runs</th><th>New</th><th>From cache</th><th>Written</th></tr></thead>
+        <thead><tr><th>Member</th><th>Agent and model</th><th>Runs</th><th>Cost</th><th>New</th><th>From cache</th><th>Written</th></tr></thead>
         <tbody>
           {usage.map((u) => {
             const role = roles.find((r) => r.id === u.roleId)
@@ -65,14 +65,14 @@ export function UsagePanel({ usage, roles, agents, onClose }: { usage: UsageRow[
               <tr key={`${u.roleId} ${u.agentLabel} ${u.model}`}>
                 <td><span className="row"><RoleAvatar role={role} size={24} />{role?.name ?? u.roleId}</span></td>
                 <td><RunAgent run={u} agents={agents} /></td>
-                <td>{u.runs}</td><td><strong>{short(newTokens(u))}</strong></td><td>{short(u.cachedTokens)}</td><td>{short(u.outputTokens)}</td>
+                <td>{u.runs}</td><td><strong>{money(u.cost)}</strong></td><td>{short(newTokens(u))}</td><td>{short(u.cachedTokens)}</td><td>{short(u.outputTokens)}</td>
               </tr>
             )
           })}
         </tbody>
-        <tfoot><tr><td colSpan={2}>Total</td><td>{sum((u) => u.runs)}</td><td>{sum(newTokens)}</td><td>{sum((u) => u.cachedTokens)}</td><td>{sum((u) => u.outputTokens)}</td></tr></tfoot>
+        <tfoot><tr><td colSpan={2}>Total</td><td>{sum((u) => u.runs)}</td><td>{money(usage.reduce((n, u) => n + u.cost, 0))}</td><td>{sum(newTokens)}</td><td>{sum((u) => u.cachedTokens)}</td><td>{sum((u) => u.outputTokens)}</td></tr></tfoot>
       </table>
-      <p className="muted">New counts what the model read for the first time and what it wrote. Text from the cache costs only a small part. A run that was stopped or failed reports nothing, so its tokens are missing here.</p>
+      <p className="muted">New counts what the model read for the first time and what it wrote. Text from the cache costs only a small part. The tokens of a turn that was stopped or failed are missing. The cost is an estimate of the agents at API prices. A subscription does not bill it.</p>
     </Shell>
   )
 }

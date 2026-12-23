@@ -1,5 +1,5 @@
 import { isCovered, isSettled, isStarted, overlaps } from '../shared/scope.ts'
-import { type SessionUpdate, type ToolCallInfo, toolTitle } from './acp.ts'
+import { type SessionUpdate, toLimits, type ToolCallInfo, toolTitle } from './acp.ts'
 import type { Actor, Board } from './board.ts'
 import type { CheckResult } from './checks.ts'
 import type { InboxItem, Store } from './db.ts'
@@ -350,7 +350,7 @@ export class Engine {
     const handle = await this.runner.open({
       // A tester who is the assignee may write files. The same role as a gate may not.
       role: { ...role, kind: actor.kind }, actor, cwd, sessionId: oldSession,
-      onUpdate: (u) => { watchdog.seen(u); record(u) },
+      onUpdate: (u) => { watchdog.seen(u); record(u); this.recordSpending(runId, role.agentId, active.handle as AgentHandle | null, u) },
       onPermission: async (call) => (review || this.claim(task.id, active, call, cwd)) && watchdog.question(this.hooks.permission(role, actor, cwd, call))
     })
     active.handle = handle
@@ -435,7 +435,7 @@ export class Engine {
         const actor: Actor = { conversationId, roleId: role.id, kind: 'orchestrator', taskId: null }
         session.handle = await this.runner.open({
           role, actor, cwd, sessionId: conversation.sessionAgent === role.agentId ? conversation.sessionId : null,
-          onUpdate: (u) => { session.watchdog.seen(u); this.orchestratorUpdate(conversationId, session, u) },
+          onUpdate: (u) => { session.watchdog.seen(u); this.orchestratorUpdate(conversationId, session, u); this.recordSpending(session.runId, role.agentId, session.handle, u) },
           onPermission: (call) => session.watchdog.question(this.hooks.permission(role, actor, cwd, call))
         })
         this.store.updateConversation(conversationId, { sessionId: session.handle.sessionId, sessionAgent: role.agentId })
@@ -528,6 +528,14 @@ export class Engine {
       session.text += update.content.text
       this.store.setMessageText(session.messageId, session.text)
     }
+  }
+
+  private recordSpending(runId: number, agentId: string, handle: AgentHandle | null, update: SessionUpdate): void {
+    if (update.sessionUpdate !== 'usage_update') return
+    const limits = toLimits(update)
+    if (limits) this.store.setCached(`limits:${agentId}`, limits)
+    const total = (update.cost as { amount?: number } | undefined)?.amount
+    if (handle && typeof total === 'number') this.store.addCost(runId, handle.sessionId, total, handle.resumed)
   }
 
   private addUsage(runId: number, usage: Usage | null): void {

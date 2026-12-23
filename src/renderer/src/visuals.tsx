@@ -50,6 +50,8 @@ export function RunAgent({ run, agents }: { run: Pick<Run, 'agentLabel' | 'model
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 export const short = (n: number): string => compact.format(n)
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+export const money = (n: number): string => (n > 0 && n < 0.01 ? '<$0.01' : dollars.format(n))
 /** Without what the provider read from its cache, because that costs only a small part. */
 export const newTokens = (u: Usage): number => Math.max(0, u.tokens - u.cachedTokens)
 

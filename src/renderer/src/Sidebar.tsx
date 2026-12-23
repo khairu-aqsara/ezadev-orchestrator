@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronRight, Folder, FolderOpen, FolderPlus, Settings2, SquarePen, Trash2, UsersRound, X } from 'lucide-react'
-import type { Project, Role } from '../../shared/types.ts'
+import type { Project, Role, Spending } from '../../shared/types.ts'
 import { api } from './api.ts'
-import { Mark, PHASES, RoleAvatar } from './visuals.tsx'
+import { Mark, money, PHASES, RoleAvatar, short } from './visuals.tsx'
 
 interface Props {
   projects: Project[]
@@ -72,6 +72,7 @@ export function Sidebar({ projects, roles, selected, hidden, onOpen, onNew, onAd
           )
         })}
       </div>
+      <SpendingBox />
       <div className="row side-foot">
         <button className="team-link" onClick={onTeam}>
           <UsersRound size={17} /><span>Team</span>
@@ -80,5 +81,45 @@ export function Sidebar({ projects, roles, selected, hidden, onOpen, onNew, onAd
         <button className="icon" title="Settings (⌘,)" aria-label="Settings" onClick={onSettings}><Settings2 size={17} /></button>
       </div>
     </nav>
+  )
+}
+
+const resets = (time: number): string => {
+  const date = new Date(time), clock = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  return date.toDateString() === new Date().toDateString() ? clock : `${date.toLocaleDateString('en-GB', { weekday: 'short' })} ${clock}`
+}
+
+/** What all projects cost, and how much of each plan is left. */
+function SpendingBox() {
+  const [spending, setSpending] = useState<Spending | null>(null)
+  useEffect(() => {
+    const load = (): void => void api.spending().then(setSpending)
+    load()
+    // Midnight and the reset of a limit change the numbers without a run.
+    const timer = setInterval(load, 60_000), off = window.bridge.on('changed', load)
+    return () => { clearInterval(timer); off() }
+  }, [])
+  if (!spending) return null
+  return (
+    <section className="spending" aria-label="Cost and usage">
+      <dl title="Estimate of the agents at API prices. A subscription does not bill it. Tokens from the cache are not counted.">
+        {([['Today', spending.today], ['7 days', spending.week]] as const).map(([name, s]) => (
+          <div key={name}><dt>{name}</dt><dd><strong>{money(s.cost)}</strong><span>{short(s.tokens)} tokens</span></dd></div>
+        ))}
+      </dl>
+      {spending.limits.map((l) => (
+        <div key={l.agentLabel} className="limits">
+          <p className="ellipsis">{l.agentLabel}</p>
+          {l.windows.map((w) => {
+            const percent = Math.round(w.used * 100)
+            return (
+              <div key={w.name} className={`limit ${percent >= 95 ? 'full' : percent >= 80 ? 'high' : ''}`} title={`${percent}% used, resets ${resets(w.resetsAt)}`}>
+                <span>{w.name}</span><span className="meter"><span style={{ width: `${Math.min(100, percent)}%` }} /></span><span>{percent}%</span>
+              </div>
+            )
+          })}
+        </div>
+      ))}
+    </section>
   )
 }

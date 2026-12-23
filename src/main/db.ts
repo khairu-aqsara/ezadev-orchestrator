@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
-  Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Task, TaskEvent, Usage, UsageRow
+  Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow
 } from '../shared/types.ts'
 
 const SCHEMA = `
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS run_changes (
 CREATE TABLE IF NOT EXISTS roles (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, agentId TEXT NOT NULL,
   model TEXT NOT NULL, effort TEXT NOT NULL, instructions TEXT NOT NULL, builtin INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS session_costs (sessionId TEXT PRIMARY KEY, total REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_conversation ON messages (conversationId);
 CREATE INDEX IF NOT EXISTS runs_conversation ON runs (conversationId, status);
@@ -59,7 +60,7 @@ const ADDED_COLUMNS = {
     runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0', undone: 'INTEGER NOT NULL DEFAULT 0'
   },
   conversations: { orchestrator: 'TEXT' },
-  runs: { tokens: 'INTEGER NOT NULL DEFAULT 0', cachedTokens: 'INTEGER NOT NULL DEFAULT 0', outputTokens: 'INTEGER NOT NULL DEFAULT 0' },
+  runs: { tokens: 'INTEGER NOT NULL DEFAULT 0', cachedTokens: 'INTEGER NOT NULL DEFAULT 0', outputTokens: 'INTEGER NOT NULL DEFAULT 0', cost: 'REAL NOT NULL DEFAULT 0' },
   roles: { backup: "TEXT NOT NULL DEFAULT 'null'" },
   messages: { attachments: "TEXT NOT NULL DEFAULT '[]'" },
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
@@ -304,10 +305,24 @@ export class Store {
       u.tokens, u.cachedTokens, u.outputTokens, id)
   }
 
+  /** Agents report the total of the session, which goes on after a resume. The run gets the part that is new. */
+  addCost(runId: number, sessionId: string, total: number, resumed: boolean): void {
+    const before = this.get<{ total: number }>('SELECT total FROM session_costs WHERE sessionId = ?', sessionId)?.total
+    this.run('INSERT INTO session_costs (sessionId, total) VALUES (?, ?) ON CONFLICT (sessionId) DO UPDATE SET total = excluded.total', sessionId, total)
+    // An old session without a record: nobody knows which part is new.
+    if (before === undefined && resumed) return
+    const start = before ?? 0
+    this.run('UPDATE runs SET cost = cost + ? WHERE id = ?', total < start ? total : total - start, runId)
+  }
+
+  spentSince(time: Date): Spend {
+    return this.get('SELECT COALESCE(SUM(MAX(tokens - cachedTokens, 0)), 0) AS tokens, COALESCE(SUM(cost), 0) AS cost FROM runs WHERE startedAt >= ?', time.toISOString())!
+  }
+
   usage(conversationId: number): UsageRow[] {
     return this.all(
-      `SELECT roleId, agentLabel, model, COUNT(*) AS runs, SUM(tokens) AS tokens, SUM(cachedTokens) AS cachedTokens, SUM(outputTokens) AS outputTokens
-       FROM runs WHERE conversationId = ? AND tokens > 0 GROUP BY roleId, agentLabel, model ORDER BY SUM(tokens - cachedTokens) DESC`, conversationId)
+      `SELECT roleId, agentLabel, model, COUNT(*) AS runs, SUM(tokens) AS tokens, SUM(cachedTokens) AS cachedTokens, SUM(outputTokens) AS outputTokens, SUM(cost) AS cost
+       FROM runs WHERE conversationId = ? AND (tokens > 0 OR cost > 0) GROUP BY roleId, agentLabel, model ORDER BY SUM(tokens - cachedTokens) DESC`, conversationId)
   }
 
   endRun(id: number, status: Run['status'], error: string | null = null): void {

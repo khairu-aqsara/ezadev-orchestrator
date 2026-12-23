@@ -154,9 +154,27 @@ export interface UsageRow extends Usage {
   agentLabel: string
   model: string
   runs: number
+  cost: number
 }
 
+/** What all projects used in a period. */
+export interface Spend {
+  /** Without what came from the cache. */
+  tokens: number
+  /** In US dollars, at the API prices that the agents know. A subscription does not bill it. */
+  cost: number
+}
+
+/** How much of the plan of an agent is used up. Only Claude Code reports it. */
+export interface PlanLimit {
+  agentLabel: string
+  windows: { name: string; /** From 0 to 1. */ used: number; /** In milliseconds. */ resetsAt: number }[]
+}
+
+export interface Spending { today: Spend; week: Spend; limits: PlanLimit[] }
+
 export interface Run extends Usage {
+  cost: number
   id: number
   conversationId: number
   taskId: number | null
@@ -293,6 +311,7 @@ export interface Api {
   signOff(taskId: number): Promise<void>
   /** Puts the files of a task back as they were before it. */
   undoTask(taskId: number): Promise<void>
+  spending(): Promise<Spending>
   settings(): Promise<Settings>
   tools(): Promise<Tools>
   fonts(): Promise<Fonts>

@@ -679,7 +679,7 @@ test('tokens add up by role, agent, and model', async () => {
   await runPlan(task())
   await vi.waitFor(() => expect(phase()).toBe('finished'))
   await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
-  expect(store.usage(conversation)).toContainEqual({ roleId: 'implementor', agentLabel: 'fake', model: 'Real Model 1', runs: 1, tokens: 2000, cachedTokens: 1800, outputTokens: 20 })
+  expect(store.usage(conversation)).toContainEqual({ roleId: 'implementor', agentLabel: 'fake', model: 'Real Model 1', runs: 1, tokens: 2000, cachedTokens: 1800, outputTokens: 20, cost: 0 })
 })
 
 test('a task that passed its gates waits for the user, and only then the request ends', async () => {
@@ -718,4 +718,30 @@ test('no agent can sign off, and a restart keeps a request open that only waits 
   expect(board.call(lead, 'cancel_task', { task: 'T1', reason: 'x' }).isError).toBe(true)
   store.recoverInterrupted()
   expect(phase()).toBe('running')
+})
+
+test('a run costs only what it added to its session, and the limits of the plan are kept', async () => {
+  const report = (amount: number): Turn => (_c, _p, _e, update) => {
+    update!({ sessionUpdate: 'usage_update', cost: { amount, currency: 'USD' }, _meta: { '_claude/rateLimit': { unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: 1798005000 } } } } })
+  }
+  const paid = (amount: number, then: Turn): Turn => async (c, p, e, u) => { await report(amount)(c, p, e, u); await then(c, p, e, u) }
+  script = { orchestrator: [() => {}], implementor: [paid(0.5, () => {}), paid(0.75, submit), paid(1, submit)], reviewer: [paid(0.25, reject), paid(0.25, approve)] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  const costs = store.taskRuns(store.tasks(conversation)[0].id).map((r) => r.cost)
+  expect(costs).toEqual([0.75, 0.25, 0.25, 0.25])
+  expect(store.spentSince(new Date(Date.now() - 60_000)).cost).toBe(1.5)
+  expect(store.spentSince(new Date(Date.now() + 60_000))).toEqual({ tokens: 0, cost: 0 })
+  expect(store.cached('limits:fake')).toEqual([{ name: '5 hours', used: 0.12, resetsAt: 1798005000000 }])
+})
+
+test('the cost of an old session starts at its next report, and a restarted counter is not negative', () => {
+  const run = store.startRun({ conversationId: conversation, taskId: null, roleId: 'orchestrator', agentLabel: 'a', model: '', purpose: 'plan' })
+  const cost = () => store.usage(conversation)[0]?.cost ?? 0
+  store.addCost(run, 'old', 5, true)
+  expect(cost()).toBe(0)
+  store.addCost(run, 'old', 5.5, true)
+  expect(cost()).toBe(0.5)
+  store.addCost(run, 'old', 0.25, true)
+  expect(cost()).toBe(0.75)
 })

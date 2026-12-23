@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import type { Attachment, Usage } from '../shared/types.ts'
+import type { Attachment, PlanLimit, Usage } from '../shared/types.ts'
 
 export interface LaunchSpec {
   command: string
@@ -75,6 +75,18 @@ interface RpcMessage {
 /** Agents count the cache apart from the input or inside it. Only the total means the same for all. */
 export function toUsage(raw: { totalTokens?: number; cachedReadTokens?: number; outputTokens?: number } | null | undefined): Usage | null {
   return raw?.totalTokens ? { tokens: raw.totalTokens, cachedTokens: raw.cachedReadTokens ?? 0, outputTokens: raw.outputTokens ?? 0 } : null
+}
+
+const WINDOWS = { five_hour: '5 hours', seven_day: 'Week' }
+
+/** The plan limits in an update of Claude Code. Null when the update has none. */
+export function toLimits(update: SessionUpdate): PlanLimit['windows'] | null {
+  const known = (update._meta as any)?.['_claude/rateLimit']?.unifiedWindows
+  const windows = Object.entries(WINDOWS).flatMap(([key, name]) => {
+    const w = known?.[key]
+    return typeof w?.utilization === 'number' && typeof w.resetsAt === 'number' ? [{ name, used: w.utilization, resetsAt: w.resetsAt * 1000 }] : []
+  })
+  return windows.length ? windows : null
 }
 
 const STARTUP_TIMEOUT_MS = 90_000
