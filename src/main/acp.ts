@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -182,16 +182,29 @@ export class AcpConnection {
 
   close(): void {
     this.fail(new Error('The connection was closed.'))
-    this.signal('SIGTERM')
-    setTimeout(() => this.signal('SIGKILL'), 3000).unref()
+    const { pid } = this.child
+    if (!pid) return
+    const groups = [pid, ...this.otherGroups(pid)]
+    const signal = (sig: NodeJS.Signals): void => {
+      for (const group of groups) try { process.kill(-group, sig) } catch { /* The group is already gone. */ }
+    }
+    signal('SIGTERM')
+    setTimeout(() => signal('SIGKILL'), 3000).unref()
   }
 
-  private signal(sig: NodeJS.Signals): void {
-    if (!this.child.pid) return
+  /** Agents start shell commands in process groups of their own, and Command Code leaves them running when it ends. */
+  private otherGroups(root: number): number[] {
     try {
-      process.kill(-this.child.pid, sig)
+      const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number))
+      const family = new Set([root])
+      for (let size = 0; size !== family.size;) {
+        size = family.size
+        for (const [pid, parent] of rows) if (family.has(parent)) family.add(pid)
+      }
+      // Only groups that a member of the family leads.
+      return rows.filter(([pid, , group]) => pid === group && pid !== root && family.has(pid)).map(([pid]) => pid)
     } catch {
-      // The group is already gone.
+      return []
     }
   }
 

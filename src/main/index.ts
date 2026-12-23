@@ -197,7 +197,7 @@ async function start(): Promise<void> {
       return {
         conversation, messages: store.messages(id), tasks: store.tasks(id), activeRuns: store.activeRuns(id),
         approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, ...a }) => a),
-        documents: board.documents(id), usage: store.usage(id), backup: engineRef.backupIn(id)
+        documents: board.documents(id), usage: store.usage(id), backup: engineRef.backupIn(id), background: engineRef.backgroundOf(id)
       }
     },
     async taskDetail(taskId) {
@@ -228,6 +228,7 @@ async function start(): Promise<void> {
       dropApprovals((a) => a.conversationId === id && a.taskId === null)
       engineRef.stopOrchestrator(id)
     },
+    stopBackground: async (id) => engineRef.stopBackground(id),
     startWork: async (id) => engineRef.startWork(id),
     async pauseWork(id) {
       engineRef.pauseWork(id)

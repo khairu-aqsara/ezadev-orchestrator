@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowUp, Bug, Check, DraftingCompass, FileText, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, Undo2, Wrench, X
+  ArrowUp, Bug, Check, DraftingCompass, FileText, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, SquareTerminal, Undo2, Wrench, X
 } from 'lucide-react'
 import type { Agent, Approval, DocumentKind, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
@@ -34,7 +34,7 @@ interface Props {
 }
 
 export function Chat({ snapshot, project, solo, roles, agents, attempt, onPanel, onTeam }: Props) {
-  const { conversation, messages, documents, approvals, activeRuns, tasks } = snapshot
+  const { conversation, messages, documents, approvals, activeRuns, tasks, background } = snapshot
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<Upload[]>([])
   const [dropping, setDropping] = useState(false)
@@ -140,6 +140,15 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, onPanel,
             <span className="badge-icon"><ListChecks size={18} /></span>
             <p><strong>The plan is ready</strong><span>{open.length} {open.length === 1 ? 'task' : 'tasks'} on the board. Reply below to change it.</span></p>
             <button className="primary" onClick={() => attempt(() => api.startWork(conversation.id))}><Check size={15} />Approve and start</button>
+          </section>
+        )}
+        {background.length > 0 && (
+          <section className="background" aria-label="Running in the background">
+            <div>
+              <p>{background.length} {background.length === 1 ? 'command runs' : 'commands run'} in the background</p>
+              {background.map((c) => <p key={c.startedAt + c.title} className="job"><SquareTerminal size={13} /><code className="ellipsis" title={c.title}>{c.title}</code><Elapsed since={c.startedAt} /></p>)}
+            </div>
+            {!thinking && <button className="soft" onClick={() => attempt(() => api.stopBackground(conversation.id))}><Square size={11} fill="currentColor" />Stop</button>}
           </section>
         )}
         <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>

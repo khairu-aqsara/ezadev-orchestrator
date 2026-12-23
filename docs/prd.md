@@ -23,8 +23,9 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 17. The user can undo a task. The app refuses when a file holds later work.
 18. Each project has a short list of lessons that every member reads. The orchestrator adds to it, and the user can change it.
 19. The user sees the tokens of each run, and the cost and tokens of the request by member and model. The sidebar shows the cost and tokens of today and of the last 7 days in all projects, and the plan limits that an agent reports.
-20. An approval does not count when the files of the task change during the review.
-21. A task that passed its gates waits for the sign-off of the user. The user drags it to Done, or to Rejected with a reason, and then it goes back to the assignee. No agent can sign off.
+20. The chat shows the commands that the orchestrator runs in the background, and the user can stop them.
+21. An approval does not count when the files of the task change during the review.
+22. A task that passed its gates waits for the sign-off of the user. The user drags it to Done, or to Rejected with a reason, and then it goes back to the assignee. No agent can sign off.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

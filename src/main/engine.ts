@@ -4,8 +4,9 @@ import type { Actor, Board } from './board.ts'
 import type { CheckResult } from './checks.ts'
 import type { InboxItem, Store } from './db.ts'
 import { editedProjectFiles } from './policy.ts'
+import { Background } from './background.ts'
 import { LIMITS, type Limits, Watchdog } from './watchdog.ts'
-import type { AgentChoice, Attachment, Role, Run, Task, Usage } from '../shared/types.ts'
+import type { AgentChoice, Attachment, BackgroundCommand, Role, Run, Task, Usage } from '../shared/types.ts'
 
 export interface AgentHandle {
   sessionId: string
@@ -53,6 +54,9 @@ export interface Attention { title: string; body: string }
 const MAX_NUDGES = 2
 /** Some agents ignore a cancel while a command runs. */
 const CANCEL_MS = 5000
+/** Late updates of a turn that just ended do not start a new one. */
+const AFTERMATH_MS = 2000
+const SWEEP_MS = 2000
 const ORCHESTRATOR_IDLE_MS = 10 * 60_000
 const HISTORY_MESSAGES = 40
 /** Documents that the checks of a project do not cover. A README or content of the app can be part of a test. */
@@ -99,12 +103,19 @@ interface OrchestratorSession {
   /** Ends the wait for something that is not the agent, such as the first snapshot. */
   release(): void
   watchdog: Watchdog
+  background: Background
+  /** Commands that ended with the process of the agent. It resumes without knowing that. */
+  lost: string[]
+  /** The agent works by itself, because a command in the background ended. */
+  awake: boolean
+  endedAt: number
   /** Why the last turn failed, while the app tries it again. */
   failure: string | null
   runId: number
   messageId: number | null
   text: string
   idle?: NodeJS.Timeout
+  sweep?: NodeJS.Timeout
 }
 
 /** Turns the state of the board into agent runs. Each tick starts what is ready. */
@@ -490,7 +501,7 @@ export class Engine {
     const inbox = this.store.inbox(conversationId)
     const settings = JSON.stringify([role.agentId, role.model, role.effort, role.instructions])
     const session: OrchestratorSession = this.orchestrators.get(conversationId) ??
-      { handle: null, settings, busy: false, stopped: false, release() {}, watchdog: new Watchdog(this.limits), failure: null, runId: 0, messageId: null, text: '' }
+      { handle: null, settings, busy: false, stopped: false, release() {}, watchdog: new Watchdog(this.limits), background: new Background(), lost: [], awake: false, endedAt: 0, failure: null, runId: 0, messageId: null, text: '' }
     this.orchestrators.set(conversationId, session)
     clearTimeout(session.idle)
     session.busy = true
@@ -498,8 +509,7 @@ export class Engine {
     const stopped = new Promise<null>((r) => { session.release = () => r(null) })
     session.messageId = null
     if (session.settings !== settings) {
-      session.handle?.close()
-      session.handle = null
+      this.closeSession(session)
       session.settings = settings
     }
     const lastId = inbox.at(-1)!.id
@@ -519,7 +529,7 @@ export class Engine {
         const actor: Actor = { conversationId, roleId: role.id, kind: 'orchestrator', taskId: null }
         const opening = this.runner.open({
           role, actor, cwd, sessionId: conversation.sessionAgent === role.agentId ? conversation.sessionId : null,
-          onUpdate: (u) => { session.watchdog.seen(u); this.orchestratorUpdate(conversationId, session, u); this.recordSpending(session.runId, role.agentId, session.handle, u) },
+          onUpdate: (u) => this.fromOrchestrator(conversationId, session, role, u),
           onPermission: (call) => session.watchdog.question(this.hooks.permission(role, actor, cwd, call))
         })
         session.handle = await Promise.race([opening, stopped])
@@ -534,7 +544,10 @@ export class Engine {
       await Promise.race([recorded, stopped])
       if (session.failure !== null)
         prompt = `<last_turn>\nThe app stopped your last turn: ${session.failure}\nThe message below is the same one. Call get_board and check what is already done before you repeat anything.\n</last_turn>\n\n${prompt}`
+      if (session.lost.length)
+        prompt = `<background>\nThese commands of yours were stopped before their end:\n${session.lost.join('\n')}\n</background>\n\n${prompt}`
       if (!session.stopped) {
+        session.lost = []
         const { handle } = session
         this.addUsage(session.runId, await session.watchdog.watch(() => handle.prompt(prompt, inbox.flatMap((m) => m.attachments))))
       }
@@ -542,8 +555,7 @@ export class Engine {
       this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'finished')
     } catch (e) {
-      session.handle?.close()
-      session.handle = null
+      this.closeSession(session)
       const again = !session.stopped && session.failure === null
       session.failure = again ? (e as Error).message : null
       // The message stays in the chat. Dropping it here prevents an endless retry.
@@ -560,17 +572,95 @@ export class Engine {
         this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${failure}\nSend another message to continue.`)
       }
     }
+    await this.endTurn(conversationId, session, inbox.some((m) => m.source === 'user'), failure)
+  }
+
+  private async endTurn(conversationId: number, session: OrchestratorSession, asked: boolean, failure: string | null): Promise<void> {
     await this.changes.end(session.runId)
-    if (!session.stopped && !this.closed) this.callUser(conversationId, inbox.some((m) => m.source === 'user'), session.messageId === null ? '' : session.text, failure)
+    if (!session.stopped && !this.closed) this.callUser(conversationId, asked, session.messageId === null ? '' : session.text, failure)
     this.recorders.delete(session.runId)
     session.busy = false
-    session.idle = setTimeout(() => {
-      session.handle?.close()
-      session.handle = null
-    }, ORCHESTRATOR_IDLE_MS)
-    session.idle.unref()
+    session.endedAt = Date.now()
+    this.closeWhenIdle(session)
     this.hooks.changed(conversationId)
     this.tick()
+  }
+
+  private closeWhenIdle(session: OrchestratorSession): void {
+    session.idle = setTimeout(() => {
+      // The commands would end with the agent.
+      if (session.background.list().length) this.closeWhenIdle(session)
+      else this.closeSession(session)
+    }, ORCHESTRATOR_IDLE_MS)
+    session.idle.unref()
+  }
+
+  private closeSession(session: OrchestratorSession): void {
+    session.handle?.close()
+    session.handle = null
+    session.lost.push(...session.background.list().map((c) => c.title))
+    session.background.clear()
+    clearInterval(session.sweep)
+  }
+
+  private fromOrchestrator(conversationId: number, session: OrchestratorSession, role: Role, update: SessionUpdate): void {
+    const works = update.sessionUpdate === 'tool_call' || (/^agent_(message|thought)_chunk$/.test(update.sessionUpdate) && !!update.content?.text?.trim())
+    if (works && !this.closed && !session.busy && session.handle && Date.now() - session.endedAt > AFTERMATH_MS) void this.wake(conversationId, session, role)
+    session.watchdog.seen(update)
+    if (session.background.seen(update)) this.followBackground(conversationId, session)
+    this.orchestratorUpdate(conversationId, session, update)
+    this.recordSpending(session.runId, role.agentId, session.handle, update)
+    // Claude Code tells the cost at the end of each turn.
+    if (session.awake && (update.cost as { amount?: number } | undefined)?.amount !== undefined) session.release()
+  }
+
+  /** Claude Code and OpenCode go on by themselves when a command in the background ends. Nobody sent a prompt, so no answer marks the end. */
+  private async wake(conversationId: number, session: OrchestratorSession, role: Role): Promise<void> {
+    clearTimeout(session.idle)
+    session.busy = session.awake = true
+    session.stopped = false
+    session.messageId = null
+    const over = new Promise<void>((r) => { session.release = r })
+    this.board.beginOrchestratorTurn(conversationId, false)
+    session.runId = this.store.startRun({
+      conversationId, taskId: null, roleId: role.id, agentLabel: this.runner.label(role.agentId), model: session.handle?.model || role.model, purpose: 'plan'
+    })
+    void this.changes.begin(session.runId, conversationId)
+    this.hooks.changed(conversationId)
+    let failure: string | null = null
+    try {
+      await session.watchdog.watch(() => over, () => session.release())
+    } catch (e) {
+      failure = (e as Error).message
+      this.closeSession(session)
+      this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${failure}\nSend another message to continue.`)
+    }
+    session.awake = false
+    this.store.endRun(session.runId, session.stopped ? 'cancelled' : failure ? 'failed' : 'finished', failure)
+    await this.endTurn(conversationId, session, false, failure)
+  }
+
+  private followBackground(conversationId: number, session: OrchestratorSession): void {
+    this.hooks.changed(conversationId)
+    clearInterval(session.sweep)
+    session.sweep = setInterval(() => {
+      if (session.background.sweep()) this.hooks.changed(conversationId)
+      if (!session.background.list().length) clearInterval(session.sweep)
+    }, SWEEP_MS)
+    session.sweep.unref()
+  }
+
+  backgroundOf(conversationId: number): BackgroundCommand[] {
+    return this.orchestrators.get(conversationId)?.background.list() ?? []
+  }
+
+  /** The agents have no common way to stop one command. The next message resumes the session. */
+  stopBackground(conversationId: number): void {
+    const session = this.orchestrators.get(conversationId)
+    if (!session) return
+    if (session.busy) throw new Error('The orchestrator works now. Stop it first.')
+    this.closeSession(session)
+    this.hooks.changed(conversationId)
   }
 
   /** After a turn of the orchestrator, the user may have to answer, approve, or look at the result. */
@@ -685,8 +775,8 @@ export class Engine {
     const { handle, runId } = session
     setTimeout(() => {
       if (!handle || !session.busy || session.runId !== runId) return
-      handle.close()
-      if (session.handle === handle) session.handle = null
+      if (session.handle === handle) this.closeSession(session)
+      else handle.close()
     }, CANCEL_MS).unref()
   }
 
@@ -778,7 +868,7 @@ export class Engine {
     this.pauseWork(conversationId)
     this.stopOrchestrator(conversationId)
     const session = this.orchestrators.get(conversationId)
-    session?.handle?.close()
+    if (session) this.closeSession(session)
     for (let i = 0; i < 100; i++) {
       const busy = session?.busy || [...this.activeTasks.values()].some((t) => t.conversationId === conversationId)
       if (!busy) break

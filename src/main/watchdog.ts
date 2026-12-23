@@ -41,8 +41,8 @@ export class Watchdog {
     }
   }
 
-  /** Rejects when the agent stays silent for too long. */
-  async watch<T>(turn: () => Promise<T>): Promise<T> {
+  /** Rejects when the agent stays silent for too long. Reports each moment at which it seems to do nothing. */
+  async watch<T>(turn: () => Promise<T>, onQuiet?: () => void): Promise<T> {
     this.silent = 0
     this.tools.clear()
     let timer: NodeJS.Timeout | undefined
@@ -52,6 +52,7 @@ export class Watchdog {
         if (this.questions) return
         this.silent += this.limits.tick
         const tool = [...this.tools.values()].at(-1)
+        if (tool === undefined && this.silent >= 2 * this.limits.tick) onQuiet?.()
         const limit = tool === undefined ? this.limits.silence : this.limits.tool
         if (this.silent < limit) return
         const time = `${Math.round(limit / MINUTE)} minutes`

@@ -665,6 +665,39 @@ test('the user can stop the orchestrator while the app still records the project
   await vi.waitFor(() => expect(second).toContain('do this instead'))
 })
 
+const background = (pid: number) => ({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed', kind: 'execute', rawInput: { command: 'count all' }, content: [{ type: 'content', content: { type: 'text', text: `Command moved to the background (shell ID: x).\nPID: ${pid}\n` } }] }) as never
+const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+
+test('a command in the background stays visible after the turn, and stopping it is told to the agent', async () => {
+  let closed = 0, next = ''
+  closeAgent = () => void closed++
+  script = { orchestrator: [(_c, _p, _e, update) => update!(background(process.pid)), (_, p) => void (next = p)] }
+  engine.userMessage(conversation, 'count')
+  await vi.waitFor(() => { expect(script.orchestrator).toHaveLength(1); expect(store.activeRuns(conversation)).toHaveLength(0) })
+  await settle()
+  expect(engine.backgroundOf(conversation)).toMatchObject([{ title: 'count all' }])
+  engine.stopBackground(conversation)
+  expect(closed).toBe(1)
+  expect(engine.backgroundOf(conversation)).toEqual([])
+  engine.userMessage(conversation, 'and now?')
+  await vi.waitFor(() => expect(next).toMatch(/stopped before their end:\ncount all[^]*and now\?/))
+})
+
+test('a turn that the agent starts by itself is a run, and its text is a new message', async () => {
+  let update: OpenOptions['onUpdate'] = () => {}
+  script = { orchestrator: [(_c, _p, _e, u) => { update = u!; update(says('It runs.')) }] }
+  engine.userMessage(conversation, 'count')
+  await vi.waitFor(() => { expect(script.orchestrator).toHaveLength(0); expect(store.activeRuns(conversation)).toHaveLength(0) })
+  update(says('late'))
+  expect(store.activeRuns(conversation)).toHaveLength(0)
+  await new Promise((r) => setTimeout(r, 2100))
+  update(says('The count is 5.'))
+  expect(store.activeRuns(conversation)).toHaveLength(1)
+  update({ sessionUpdate: 'usage_update', cost: { amount: 0.5 } })
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
+  expect(store.messages(conversation).filter((m) => m.author === 'orchestrator').at(-1)!.text).toBe('The count is 5.')
+})
+
 test('an orchestrator that ignores the stop is closed, and the next message starts a new process', async () => {
   let fail = (_: Error): void => {}, second = ''
   closeAgent = () => fail(new Error('The connection was closed.'))

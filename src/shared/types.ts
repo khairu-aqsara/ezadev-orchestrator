@@ -263,6 +263,12 @@ export interface Fonts { all: string[]; fixed: string[] }
 
 export type SettingsTab = 'appearance' | 'team' | 'tasks' | 'tools' | 'about'
 
+/** A command that the orchestrator left running. */
+export interface BackgroundCommand {
+  title: string
+  startedAt: string
+}
+
 export interface Snapshot {
   conversation: Conversation
   messages: Message[]
@@ -274,6 +280,7 @@ export interface Snapshot {
   usage: UsageRow[]
   /** Continues the conversation now, because the chosen agent failed. */
   backup: AgentChoice | null
+  background: BackgroundCommand[]
 }
 
 export interface TaskDetail {
@@ -298,6 +305,7 @@ export interface Api {
   openAttachment(messageId: number, index: number): Promise<void>
   setOrchestrator(conversationId: number, choice: AgentChoice | null): Promise<void>
   stopOrchestrator(conversationId: number): Promise<void>
+  stopBackground(conversationId: number): Promise<void>
   startWork(conversationId: number): Promise<void>
   pauseWork(conversationId: number): Promise<void>
   resolveApproval(id: string, allow: boolean): Promise<void>
