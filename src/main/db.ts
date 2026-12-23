@@ -61,7 +61,7 @@ const ADDED_COLUMNS = {
   },
   conversations: { orchestrator: 'TEXT' },
   runs: { tokens: 'INTEGER NOT NULL DEFAULT 0', cachedTokens: 'INTEGER NOT NULL DEFAULT 0', outputTokens: 'INTEGER NOT NULL DEFAULT 0', cost: 'REAL NOT NULL DEFAULT 0' },
-  roles: { backup: "TEXT NOT NULL DEFAULT 'null'" },
+  roles: { backup: "TEXT NOT NULL DEFAULT 'null'", extra: "TEXT NOT NULL DEFAULT '[]'" },
   messages: { attachments: "TEXT NOT NULL DEFAULT '[]'" },
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
 }
@@ -407,7 +407,7 @@ export class Store {
   // Team and cache
 
   roles(): Role[] {
-    return this.all<Row>('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, builtin: !!r.builtin, backup: JSON.parse(r.backup) }) as Role)
+    return this.all<Row>('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, builtin: !!r.builtin, backup: JSON.parse(r.backup), extra: JSON.parse(r.extra) }) as Role)
   }
 
   role(id: string): Role | undefined {
@@ -416,10 +416,10 @@ export class Store {
 
   saveRole(r: Role): void {
     this.run(
-      `INSERT INTO roles (id, name, kind, agentId, model, effort, instructions, builtin, backup) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO roles (id, name, kind, agentId, model, effort, instructions, builtin, backup, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind, agentId = excluded.agentId,
-         model = excluded.model, effort = excluded.effort, instructions = excluded.instructions, backup = excluded.backup`,
-      r.id, r.name, r.kind, r.agentId, r.model, r.effort, r.instructions, r.builtin ? 1 : 0, JSON.stringify(r.backup)
+         model = excluded.model, effort = excluded.effort, instructions = excluded.instructions, backup = excluded.backup, extra = excluded.extra`,
+      r.id, r.name, r.kind, r.agentId, r.model, r.effort, r.instructions, r.builtin ? 1 : 0, JSON.stringify(r.backup), JSON.stringify(r.extra)
     )
   }
 

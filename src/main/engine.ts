@@ -58,6 +58,8 @@ const DOCUMENT = /^docs\/.+\.md$/i
 /** Rejections that the orchestrator reads at the end of a request, to learn from them. */
 const SHOWN_REJECTIONS = 10
 const SHOWN_REASON = 400
+/** A usage limit lasts for hours, but a crash does not, so an agent that failed gets another chance after this time. */
+const REST_MS = 10 * 60_000
 
 /** The path also serves a member that gets it in a task, and an agent that ignores a PDF inside the message. */
 function withFiles({ text, attachments }: { text: string; attachments: Attachment[] }): string {
@@ -76,7 +78,14 @@ interface ActiveTask {
   /** An approval can still turn out not to count. */
   review: boolean
   check?: boolean
+  /** The agent and role that do the step. Null for a check run, which needs no agent. */
+  member: string | null
 }
+
+const keyOf = ({ agentId, model, effort }: AgentChoice): string => JSON.stringify([agentId, model, effort])
+const memberOf = (role: Role, choice: AgentChoice): string => `${role.id}:${keyOf(choice)}`
+const teamOf = ({ agentId, model, effort, extra }: Role): AgentChoice[] => [{ agentId, model, effort }, ...extra]
+const settingsOf = (role: Role): string => JSON.stringify([teamOf(role), role.backup])
 
 interface OrchestratorSession {
   handle: AgentHandle | null
@@ -104,8 +113,13 @@ export class Engine {
   private orchestrators = new Map<number, OrchestratorSession>()
   /** Tasks whose last run failed and that the app tries once more, with the error. */
   private retries = new Map<number, string>()
-  /** Steps that the backup of the role does now, with the choice of the user at that moment. Another choice ends it. */
-  private onBackup = new Map<string, string>()
+  /** Steps that stay with one agent, with the settings of the role at that moment. Other settings end it. */
+  private bound = new Map<string, { choice: AgentChoice; settings: string }>()
+  /** When each agent of a role last got a task, as a counter. */
+  private lastUse = new Map<string, number>()
+  private uses = 0
+  /** Until when an agent that failed gets new tasks only if no other agent of the role can take them. */
+  private resting = new Map<string, number>()
   /** Files of a task that changed during its reviews since the last handover, and whether an approval was already taken back. */
   private touched = new Map<number, { files: Set<string>; repeated: boolean }>()
   private limits: Limits
@@ -140,24 +154,52 @@ export class Engine {
     }
   }
 
-  private backupOf({ agentId, model, effort, backup }: Role): { backup: AgentChoice; choice: string } | null {
-    if (!backup || (backup.agentId === agentId && backup.model === model)) return null
-    return { backup, choice: JSON.stringify([agentId, model, effort, backup]) }
-  }
-
-  /** The role with the agent that has to do the step now. */
+  /** The agent that the step is bound to, as long as the user keeps the settings of the role. */
   private withAgent(step: string, role: Role): Role {
-    const known = this.backupOf(role)
-    return known && this.onBackup.get(step) === known.choice ? { ...role, ...known.backup } : role
+    const bound = this.bound.get(step)
+    return bound?.settings === settingsOf(role) ? { ...role, ...bound.choice } : role
   }
 
-  /** After a failure, the other agent of the role takes over. Returns its label, or null when the role has only one. */
-  private switchAgent(step: string, role: Role): string | null {
-    const known = this.backupOf(role)
-    if (!known) return null
-    if (this.onBackup.get(step) === known.choice) this.onBackup.delete(step)
-    else this.onBackup.set(step, known.choice)
-    return this.runner.label(this.withAgent(step, role).agentId)
+  private bind(step: string, role: Role, choice: AgentChoice): void {
+    this.bound.set(step, { choice, settings: settingsOf(role) })
+  }
+
+  private isResting(choice: AgentChoice): boolean {
+    return (this.resting.get(keyOf(choice)) ?? 0) > Date.now()
+  }
+
+  /**
+   * The agent for a task that starts now: the one with the fewest running tasks of this role, then the one that waited longest.
+   * An agent that just failed comes last. It is free again at once, so it would take each new task and fail again.
+   */
+  private assign(step: string, role: Role, task: Task, review: boolean): Role {
+    const known = this.withAgent(step, role)
+    if (known !== role) return known
+    const team = teamOf(role)
+    // The session of a worker knows the task. The app can have restarted since.
+    const own = review ? [] : team.filter((c) => c.agentId === task.sessionAgent && !this.isResting(c))
+    const load = (c: AgentChoice): number => [...this.activeTasks.values()].filter((a) => a.member === memberOf(role, c)).length
+    const used = (c: AgentChoice): number => this.lastUse.get(memberOf(role, c)) ?? 0
+    const [choice] = (own.length ? own : team)
+      .sort((a, b) => Number(this.isResting(a)) - Number(this.isResting(b)) || load(a) - load(b) || used(a) - used(b))
+    // A gate starts empty each time, so any agent can do its next review.
+    if (!review) this.bind(step, role, choice)
+    return { ...role, ...choice }
+  }
+
+  /** Who can take over from an agent of the role: first the backup, then the others. */
+  private othersThan(failed: AgentChoice, role: Role): AgentChoice[] {
+    return [...(role.backup ? [role.backup] : []), ...teamOf(role)].filter((c) => keyOf(c) !== keyOf(failed))
+      .sort((a, b) => Number(this.isResting(a)) - Number(this.isResting(b)))
+  }
+
+  /** After a failure, another agent of the role takes over. Returns its name, or null when the role has only one. */
+  private switchAgent(step: string, role: Role, failed: AgentChoice): string | null {
+    this.resting.set(keyOf(failed), Date.now() + REST_MS)
+    const next = this.othersThan(failed, role).at(0)
+    if (!next) return null
+    this.bind(step, role, next)
+    return `${next === role.backup ? 'the backup ' : ''}${this.runner.label(next.agentId)}`
   }
 
   /** Tasks of a project that run or are allowed to run. */
@@ -250,8 +292,10 @@ export class Engine {
       return this.tick()
     }
     const step = `${task.id}:${chosen.id}`
-    const role = this.withAgent(step, chosen)
-    const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false, review, check: purpose === 'check' }
+    const role = purpose === 'check' ? chosen : this.assign(step, chosen, task, review)
+    const member = purpose === 'check' ? null : memberOf(role, role)
+    if (member) this.lastUse.set(member, ++this.uses)
+    const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false, review, check: purpose === 'check', member }
     if (purpose === 'work') this.touched.delete(task.id)
     this.activeTasks.set(task.id, active)
     this.store.updateTask(task.id, { parked: false, ...(purpose === 'work' && { status: 'in_progress' as const }) })
@@ -266,7 +310,7 @@ export class Engine {
     let error: string | null = null
     try {
       if (purpose === 'check') await this.check(task, active, runId)
-      else await this.work(task, role, review, active, runId)
+      else await this.work(task, role, review, active, runId, this.othersThan(role, chosen).length > 0)
     } catch (e) {
       status = 'failed'
       error = (e as Error).message
@@ -281,14 +325,20 @@ export class Engine {
     if (status === 'failed' && !this.hasMoved(task, after, purpose === 'work' ? 'in_progress' : 'in_review')) {
       const who = purpose === 'check' ? 'The check run' : `${role.name} (${this.runner.label(role.agentId)})`
       if (this.retries.delete(task.id)) {
-        this.onBackup.delete(step)
+        if (purpose !== 'check') this.resting.set(keyOf(role), Date.now() + REST_MS)
+        this.bound.delete(step)
         this.board.block(after, `${who} stopped with an error, also on the second try: ${error}`)
       } else {
         this.retries.set(task.id, error!)
-        const next = purpose === 'check' ? null : this.switchAgent(step, chosen)
-        this.store.addEvent(task.id, 'system', 'system', `${who} stopped with an error, so ${next ? `the backup ${next} takes over` : 'the app tries once more'}: ${error}`)
+        const next = purpose === 'check' ? null : this.switchAgent(step, chosen, role)
+        this.store.addEvent(task.id, 'system', 'system', `${who} stopped with an error, so ${next ? `${next} takes over` : 'the app tries once more'}: ${error}`)
       }
-    } else this.retries.delete(task.id)
+    } else {
+      this.retries.delete(task.id)
+      if (member && status === 'finished') this.resting.delete(keyOf(role))
+      // The next review goes to whoever is free then.
+      if (review && chosen.extra.length) this.bound.delete(step)
+    }
     if (review) this.afterReview(task, after, role.name, changed)
     this.recorders.delete(runId)
     this.activeTasks.delete(task.id)
@@ -366,7 +416,7 @@ export class Engine {
     } else this.board.finishChecks(task, results)
   }
 
-  private async work(task: Task, role: Role, review: boolean, active: ActiveTask, runId: number): Promise<void> {
+  private async work(task: Task, role: Role, review: boolean, active: ActiveTask, runId: number, replaceable: boolean): Promise<void> {
     const cwd = this.store.projectOf(task.conversationId).path
     const actor: Actor = { conversationId: task.conversationId, roleId: role.id, kind: review ? 'gate' : 'worker', taskId: task.id }
     // A gate starts empty each time, so that it judges the files and not its memory.
@@ -417,7 +467,7 @@ export class Engine {
       if (nudges === MAX_NUDGES) {
         const reason = `${role.name} ended ${nudges + 1} turns without calling ${closing}.`
         // Some agents answer with a text when their limit is reached.
-        if (this.backupOf(role) && !this.retries.has(task.id)) throw new Error(reason)
+        if (replaceable && !this.retries.has(task.id)) throw new Error(reason)
         this.board.block(after, reason)
         return
       }
@@ -488,12 +538,12 @@ export class Engine {
       if (!again) this.store.clearInbox(conversationId, lastId)
       this.store.endRun(session.runId, session.stopped ? 'cancelled' : 'failed', (e as Error).message)
       if (again) {
-        const next = this.switchAgent(step, chosen)
+        const next = this.switchAgent(step, chosen, role)
         this.store.addMessage(conversationId, 'system', next
-          ? `The orchestrator stopped with an error: ${session.failure}\nThe backup ${next} continues this conversation. To go back, open the model menu below the message field.`
+          ? `The orchestrator stopped with an error: ${session.failure}\nNow ${next} continues this conversation. To go back, open the model menu below the message field.`
           : `The orchestrator stopped with an error, so the app tries once more: ${session.failure}`)
       } else if (!session.stopped) {
-        this.onBackup.delete(step)
+        this.bound.delete(step)
         failure = (e as Error).message
         this.store.addMessage(conversationId, 'system', `The orchestrator stopped with an error: ${failure}\nSend another message to continue.`)
       }
@@ -652,12 +702,12 @@ export class Engine {
   /** The backup that continues a conversation now. */
   backupIn(conversationId: number): AgentChoice | null {
     const chosen: Role = { ...this.store.role('orchestrator')!, ...this.store.conversation(conversationId)!.orchestrator }
-    return this.withAgent(`chat:${conversationId}`, chosen) === chosen ? null : chosen.backup
+    return keyOf(this.withAgent(`chat:${conversationId}`, chosen)) === keyOf(chosen) ? null : chosen.backup
   }
 
   /** The user chose an agent for the conversation, so the backup does not go on. */
   forgetBackup(conversationId: number): void {
-    this.onBackup.delete(`chat:${conversationId}`)
+    this.bound.delete(`chat:${conversationId}`)
   }
 
   /** Takes the changes of a task out of the project. */
@@ -673,7 +723,7 @@ export class Engine {
     const busy = this.projectTasks(projectId).filter((t) => this.activeTasks.has(t.id) && (!t.files.length || overlaps(t.files, paths)))
     if (busy.length) throw new Error(`${busy.map((t) => `T${t.seq}`).join(', ')} works on these files now. Try again when it is done.`)
     // Holds the files, so that no other task starts on them.
-    this.activeTasks.set(taskId, { projectId, conversationId, refused: [], handle: null, stopped: false, review: false })
+    this.activeTasks.set(taskId, { projectId, conversationId, refused: [], handle: null, stopped: false, review: false, member: null })
     let files: string[]
     try {
       files = await this.changes.undo(taskId)

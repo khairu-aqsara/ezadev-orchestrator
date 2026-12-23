@@ -344,6 +344,8 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .fields { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; margin: 14px 0 12px; }
 .fields .wide { grid-column: 1 / -1; }
 .fields label { font-size: 12px; font-weight: 500; color: var(--muted); min-width: 0; }
+.extra { border-top: 1px solid var(--line); padding-top: 12px; } .extra .row { justify-content: space-between; font-size: 12px; font-weight: 600; } .extra .fields { margin-top: 8px; }
+.more-agents { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: 12px; } .more-agents button { flex: none; }
 .select, .picker { position: relative; display: block; margin-top: 4px; }
 .fields select, .picker input, .role textarea, .role .name { width: 100%; font-size: 13px; font-weight: 450; color: var(--ink); background: var(--board); border: 1px solid var(--line); border-radius: 9px; height: 34px; padding: 0 28px 0 34px; appearance: none; }
 .select.plain select { padding-left: 11px; } .picker input { padding: 0 10px 0 30px; text-overflow: ellipsis; }

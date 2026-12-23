@@ -45,7 +45,9 @@ export interface Role extends AgentChoice {
   kind: 'orchestrator' | 'worker' | 'gate'
   instructions: string
   builtin: boolean
-  /** Takes over after the agent of the role failed. Null for none. */
+  /** More agents that share the tasks of the role with the first one. */
+  extra: AgentChoice[]
+  /** Takes over after an agent of the role failed. Null for none. */
   backup: AgentChoice | null
 }
 

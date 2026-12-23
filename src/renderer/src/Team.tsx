@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import type { Agent, Role } from '../../shared/types.ts'
+import type { Agent, AgentChoice, Role } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
 import { api } from './api.ts'
 import { AgentMark, RoleAvatar } from './visuals.tsx'
@@ -11,6 +11,8 @@ const KINDS: Record<Role['kind'], string> = {
   gate: 'Checks results. Can approve or reject'
 }
 
+const agentsOf = (role: Role): string[] => [role, ...role.extra, ...(role.backup ? [role.backup] : [])].map((c) => c.agentId)
+
 interface Props {
   roles: Role[]
   agents: Agent[]
@@ -20,22 +22,24 @@ interface Props {
 
 export function Team({ roles, agents, onChange, attempt }: Props) {
   const { options, load } = useAgentOptions()
-  useEffect(() => roles.forEach((r) => { load(r.agentId); if (r.backup) load(r.backup.agentId) }), [roles])
+  useEffect(() => roles.flatMap(agentsOf).forEach((id) => load(id)), [roles])
 
   const save = (role: Role) => attempt(async () => {
     await api.saveRole(role)
     onChange(await api.roles())
   })
+  /** A new entry starts with an agent that the role does not use yet. */
+  const another = (used: string[]): AgentChoice => ({ agentId: (agents.find((a) => !used.includes(a.id)) ?? agents[0])?.id ?? '', model: '', effort: '' })
   const add = () => save({
     id: `role_${Date.now().toString(36)}`, name: 'New role', kind: 'worker', agentId: roles[0]?.agentId ?? '', model: '', effort: '',
-    instructions: '', builtin: false, backup: null
+    instructions: '', builtin: false, extra: [], backup: null
   })
 
   return (
     <main className="team">
       <header className="bar drag">
         <div className="titles"><h1>Team</h1></div>
-        <button onClick={() => [...new Set(roles.flatMap((r) => [r.agentId, ...(r.backup ? [r.backup.agentId] : [])]))].forEach((id) => load(id, true))}><RefreshCw size={14} />Refresh models</button>
+        <button onClick={() => [...new Set(roles.flatMap(agentsOf))].forEach((id) => load(id, true))}><RefreshCw size={14} />Refresh models</button>
         <button className="primary" onClick={add}><Plus size={15} />Add role</button>
       </header>
       <div className="team-body">
@@ -60,12 +64,27 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
               </div>
               <AgentFields value={role} agents={agents} known={options[role.agentId]} onRetry={() => load(role.agentId, true)}
                 onPick={({ agentId, model, effort }) => save({ ...role, agentId, model, effort })} />
+              {role.extra.map((choice, i) => (
+                <div key={i} className="extra">
+                  <div className="row"><span>Agent {i + 2}</span>
+                    <button className="soft" aria-label={`Remove agent ${i + 2} of ${role.name}`} onClick={() => save({ ...role, extra: role.extra.filter((_, n) => n !== i) })}><Trash2 size={12} />Remove</button>
+                  </div>
+                  <AgentFields value={choice} agents={agents} known={options[choice.agentId]} onRetry={() => load(choice.agentId, true)}
+                    onPick={(picked) => save({ ...role, extra: role.extra.map((c, n) => (n === i ? picked : c)) })} />
+                </div>
+              ))}
+              {role.kind !== 'orchestrator' && (
+                <div className="more-agents">
+                  <button className="soft" onClick={() => save({ ...role, extra: [...role.extra, another([role.agentId, ...role.extra.map((c) => c.agentId)])] })}><Plus size={12} />Add agent</button>
+                  <p className="muted">{role.extra.length ? 'They share the tasks. Each task goes to the agent with the least to do.' : 'Add one to share the tasks of this role.'}</p>
+                </div>
+              )}
               <details>
                 <summary><ChevronRight size={13} className="chevron" />Backup: {role.backup ? agents.find((a) => a.id === role.backup!.agentId)?.label ?? 'not found' : 'none'}</summary>
-                <p className="muted">Takes over when the agent above fails, for example at its usage limit. It starts without the memory of the other one, from the task and the changes so far.</p>
+                <p className="muted">Takes over when an agent above fails, for example at its usage limit. It starts without the memory of the other one, from the task and the changes so far.</p>
                 <label className="check">
                   <input type="checkbox" checked={!!role.backup} onChange={(e) => save({
-                    ...role, backup: e.target.checked ? { agentId: (agents.find((a) => a.id !== role.agentId) ?? agents[0])?.id ?? '', model: '', effort: '' } : null
+                    ...role, backup: e.target.checked ? another([role.agentId, ...role.extra.map((c) => c.agentId)]) : null
                   })} />
                   Use a backup
                 </label>

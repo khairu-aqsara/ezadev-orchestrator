@@ -1,6 +1,6 @@
 import type { CodeIndex, Role } from '../shared/types.ts'
 
-type RoleSeed = Omit<Role, 'agentId' | 'model' | 'effort' | 'builtin' | 'backup'>
+type RoleSeed = Omit<Role, 'agentId' | 'model' | 'effort' | 'builtin' | 'extra' | 'backup'>
 
 export const DEFAULT_ROLES: RoleSeed[] = [
   {

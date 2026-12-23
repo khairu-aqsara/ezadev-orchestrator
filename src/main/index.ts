@@ -129,7 +129,7 @@ async function start(): Promise<void> {
   })
   if (store.roles().length === 0)
     for (const role of DEFAULT_ROLES)
-      store.saveRole({ ...role, agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, backup: null })
+      store.saveRole({ ...role, agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, extra: [], backup: null })
 
   const approvals = new Map<string, Approval & { answer(allow: boolean): void }>()
   engine = new Engine(store, board, agents, changes, {

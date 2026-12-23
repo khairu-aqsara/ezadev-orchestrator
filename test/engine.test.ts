@@ -90,7 +90,7 @@ function start(limits?: Limits): void {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ezadev-'))
   store = new Store(':memory:')
-  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true, backup: null })
+  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null })
   board = new Board(store)
   start()
   conversation = store.createConversation(store.addProject('p', dir).id)
@@ -646,6 +646,58 @@ test('the backup continues a conversation with its history until the user goes b
   engine.forgetBackup(conversation)
   await say('done?', 0)
   expect(who('orchestrator')).toEqual(['fake', 'spare', 'fake'])
+})
+
+const share = (role: string, ...agents: string[]) => store.saveRole({ ...store.role(role)!, extra: agents.map((agentId) => ({ agentId, model: '', effort: '' })) })
+const files3 = ['a.ts', 'b.ts', 'c.ts']
+
+test('two reviews at the same moment go to the two agents of the role', async () => {
+  share('reviewer', 'second')
+  const a = gated(approve), b = gated(approve)
+  script = { orchestrator: [() => {}], implementor: [submit, submit], reviewer: [a.turn, b.turn] }
+  await runPlan(task({ files: ['a.ts'] }), task({ files: ['b.ts'] }))
+  await vi.waitFor(() => expect(who('reviewer')).toEqual(['fake', 'second']))
+  expect(statuses()).toEqual(['in_review', 'in_review'])
+  a.open(); b.open()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+})
+
+test('a new task goes to the agent that is free, not to the next one in turn', async () => {
+  share('implementor', 'second')
+  const long = gated(submit)
+  script = { orchestrator: [() => {}], implementor: [long.turn, submit, submit] }
+  await runPlan(...files3.map((f, i) => task({ files: [f], gates: [], depends_on: i === 2 ? ['T2'] : [] })))
+  await vi.waitFor(() => expect(who('implementor')).toEqual(['fake', 'second', 'second']))
+  long.open()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+})
+
+test('agents that are all free take turns', async () => {
+  share('implementor', 'second', 'third')
+  script = { orchestrator: [() => {}], implementor: [submit, submit, submit, submit] }
+  await runPlan(...[1, 2, 3, 4].map((n) => task({ gates: [], depends_on: n > 1 ? [`T${n - 1}`] : [] })))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'second', 'third', 'fake'])
+})
+
+test('a rejected task goes back to the worker that knows it, also after a restart of the app', async () => {
+  share('implementor', 'second')
+  script = { orchestrator: [() => {}], implementor: [submit, submit, submit], reviewer: [approve, (c, p, e) => { reject(c, p, e); (engine as any).bound.clear() }, approve] }
+  await runPlan(task(), task({ depends_on: ['T1'] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'second', 'second'])
+  expect(opened.filter((o) => o.role === 'implementor')[2].sessionId).not.toBeNull()
+})
+
+test('an agent that failed gets no new tasks while another one can work', async () => {
+  share('implementor', 'second')
+  failAgent = 'fake'
+  for (const role of ['orchestrator', 'reviewer']) store.saveRole({ ...store.role(role)!, agentId: 'lead' })
+  script = { orchestrator: [() => {}], implementor: [submit, submit, submit] }
+  await runPlan(...[1, 2, 3].map((n) => task({ gates: [], depends_on: n > 1 ? [`T${n - 1}`] : [] })))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'second', 'second', 'second'])
+  expect(thread(1)).toContain('so second takes over: usage limit reached')
 })
 
 test('an approval does not count when the files of the task changed during the review', async () => {
