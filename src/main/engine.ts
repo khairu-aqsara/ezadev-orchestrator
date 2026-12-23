@@ -51,6 +51,8 @@ export interface ChangeRecorder {
 export interface Attention { title: string; body: string }
 
 const MAX_NUDGES = 2
+/** Some agents ignore a cancel while a command runs. */
+const CANCEL_MS = 5000
 const ORCHESTRATOR_IDLE_MS = 10 * 60_000
 const HISTORY_MESSAGES = 40
 /** Documents that the checks of a project do not cover. A README or content of the app can be part of a test. */
@@ -75,6 +77,8 @@ interface ActiveTask {
   refused: string[]
   handle: Pick<AgentHandle, 'cancel' | 'close'> | null
   stopped: boolean
+  /** Ends the wait for the first snapshot. */
+  release?(): void
   /** An approval can still turn out not to count. */
   review: boolean
   check?: boolean
@@ -92,6 +96,8 @@ interface OrchestratorSession {
   settings: string
   busy: boolean
   stopped: boolean
+  /** Ends the wait for something that is not the agent, such as the first snapshot. */
+  release(): void
   watchdog: Watchdog
   /** Why the last turn failed, while the app tries it again. */
   failure: string | null
@@ -433,7 +439,7 @@ export class Engine {
     active.handle = handle
     if (handle.model) this.store.setRunModel(runId, handle.model)
     this.hooks.changed(task.conversationId)
-    await recorded
+    await Promise.race([recorded, new Promise<void>((r) => { active.release = r; if (active.stopped) r() })])
     if (active.stopped) return
     if (!review) this.store.updateTask(task.id, { sessionId: handle.sessionId, sessionAgent: role.agentId })
 
@@ -484,11 +490,12 @@ export class Engine {
     const inbox = this.store.inbox(conversationId)
     const settings = JSON.stringify([role.agentId, role.model, role.effort, role.instructions])
     const session: OrchestratorSession = this.orchestrators.get(conversationId) ??
-      { handle: null, settings, busy: false, stopped: false, watchdog: new Watchdog(this.limits), failure: null, runId: 0, messageId: null, text: '' }
+      { handle: null, settings, busy: false, stopped: false, release() {}, watchdog: new Watchdog(this.limits), failure: null, runId: 0, messageId: null, text: '' }
     this.orchestrators.set(conversationId, session)
     clearTimeout(session.idle)
     session.busy = true
     session.stopped = false
+    const stopped = new Promise<null>((r) => { session.release = () => r(null) })
     session.messageId = null
     if (session.settings !== settings) {
       session.handle?.close()
@@ -510,16 +517,21 @@ export class Engine {
       let prompt = news
       if (!session.handle) {
         const actor: Actor = { conversationId, roleId: role.id, kind: 'orchestrator', taskId: null }
-        session.handle = await this.runner.open({
+        const opening = this.runner.open({
           role, actor, cwd, sessionId: conversation.sessionAgent === role.agentId ? conversation.sessionId : null,
           onUpdate: (u) => { session.watchdog.seen(u); this.orchestratorUpdate(conversationId, session, u); this.recordSpending(session.runId, role.agentId, session.handle, u) },
           onPermission: (call) => session.watchdog.question(this.hooks.permission(role, actor, cwd, call))
         })
+        session.handle = await Promise.race([opening, stopped])
+        if (!session.handle) {
+          void opening.then((late) => late.close(), () => {})
+          throw new Error('Stopped by the user.')
+        }
         this.store.updateConversation(conversationId, { sessionId: session.handle.sessionId, sessionAgent: role.agentId })
         if (!session.handle.resumed) prompt = this.introduction(conversationId, inbox) + news
       }
       if (session.handle.model) this.store.setRunModel(session.runId, session.handle.model)
-      await recorded
+      await Promise.race([recorded, stopped])
       if (session.failure !== null)
         prompt = `<last_turn>\nThe app stopped your last turn: ${session.failure}\nThe message below is the same one. Call get_board and check what is already done before you repeat anything.\n</last_turn>\n\n${prompt}`
       if (!session.stopped) {
@@ -668,7 +680,14 @@ export class Engine {
     const session = this.orchestrators.get(conversationId)
     if (!session?.busy) return
     session.stopped = true
+    session.release()
     session.handle?.cancel()
+    const { handle, runId } = session
+    setTimeout(() => {
+      if (!handle || !session.busy || session.runId !== runId) return
+      handle.close()
+      if (session.handle === handle) session.handle = null
+    }, CANCEL_MS).unref()
   }
 
   startWork(conversationId: number): void {
@@ -748,9 +767,9 @@ export class Engine {
     for (const active of this.activeTasks.values()) {
       if (!match(active)) continue
       active.stopped = true
+      active.release?.()
       active.handle?.cancel()
-      // Some agents ignore a cancel while a command runs.
-      setTimeout(() => active.handle?.close(), 5000).unref()
+      setTimeout(() => active.handle?.close(), CANCEL_MS).unref()
     }
   }
 

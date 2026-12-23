@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
@@ -56,6 +56,17 @@ test('a run shows its own changes and leaves the repository of the user alone', 
   expect(files[2].patch).toBe('@@ -1,2 +1,2 @@\n one\n-two\n+2\n')
   expect(before).toContain('A  staged.txt')
   expect(git('diff', '--cached', '--name-only')).toBe('staged.txt')
+})
+
+test('a very large file is not copied, and the other changes still show', async () => {
+  const large = 'dump [1]*.json', size = 60 * 1024 * 1024
+  write(large, ''); truncateSync(join(dir, large), size); write('log.txt', 'a\n'); write('dump 1.json', 'a\n')
+  const run = await begin(null)
+  write('dump 1.json', 'b\n'); write('new.txt', 'x\n'); truncateSync(join(dir, 'log.txt'), size)
+  await end(run)
+  expect(await paths(null)).toEqual(['dump 1.json', 'new.txt'])
+  const stored = execFileSync('git', ['--git-dir', join(root, 'snapshots', `${store.projectOf(conversation).id}.git`), 'cat-file', '--batch-all-objects', '--batch-check=%(objectsize)'], { encoding: 'utf8' })
+  expect(Math.max(...stored.trim().split('\n').map(Number))).toBeLessThan(size)
 })
 
 test('tasks that run together get only their own files', async () => {

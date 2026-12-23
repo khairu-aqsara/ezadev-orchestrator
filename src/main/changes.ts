@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { isCovered } from '../shared/scope.ts'
 import type { ChangeSet, FileChange } from '../shared/types.ts'
@@ -7,6 +7,9 @@ import type { RunChanges, Store } from './db.ts'
 
 /** Folders that a project without a .gitignore would otherwise add to each snapshot. */
 const EXCLUDED = 'node_modules/\n.venv/\n__pycache__/\n.DS_Store\n'
+/** A snapshot copies each new file. A log or a database dump of some gigabytes would hold up the agent for minutes. */
+const MAX_FILE = 50 * 1024 * 1024
+const isLarge = (path: string): boolean => (statSync(path, { throwIfNoEntry: false })?.size ?? 0) > MAX_FILE
 const MAX_PATCH = 400_000
 /** Agents cut off or refuse longer tool results. */
 const MAX_REPORT = 40_000
@@ -40,6 +43,8 @@ export class Changes {
   private env: NodeJS.ProcessEnv
   /** Snapshots of a project share one index, so they run one after another. */
   private queues = new Map<number, Promise<unknown>>()
+  /** Runs that ended before their first snapshot was ready. */
+  private skipped = new Set<number>()
 
   constructor(dir: string, store: Store, env: NodeJS.ProcessEnv) {
     this.dir = dir
@@ -48,8 +53,12 @@ export class Changes {
   }
 
   private git(cwd: string, args: string[], input?: string): Promise<string> {
+    return this.run(cwd, ['--literal-pathspecs', ...args], input)
+  }
+
+  private run(cwd: string, args: string[], input?: string): Promise<string> {
     return new Promise((resolve, reject) => {
-      const child = execFile('git', ['--literal-pathspecs', ...args], { cwd, env: this.env, maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) =>
+      const child = execFile('git', args, { cwd, env: this.env, maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) =>
         error ? reject(new Error((stderr || stdout).trim() || error.message)) : resolve(stdout))
       child.stdin?.on('error', () => {}) // Git can stop before it reads everything.
       child.stdin?.end(input)
@@ -88,7 +97,7 @@ export class Changes {
     await this.addAll(project)
     // A repository can track files that its .gitignore names.
     const forced = await this.git(project.path, ['ls-files', '-z', '-ci', '--exclude-standard']).catch(() => '')
-    const present = forced.split('\0').filter((f) => f && existsSync(join(project.path, f)))
+    const present = forced.split('\0').filter((f) => f && existsSync(join(project.path, f)) && !isLarge(join(project.path, f)))
     if (present.length) await this.snapshots(project, ['add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], present.join('\0'))
     const tree = await this.snapshots(project, ['write-tree']).catch(async () => {
       // A cleanup of the user's repository can delete objects that the index names. A new index stores the files again.
@@ -100,8 +109,12 @@ export class Changes {
   }
 
   private async addAll(project: { id: number; path: string }): Promise<void> {
+    const open = await this.snapshots(project, ['ls-files', '-z', '-o', '-m', '--exclude-standard']).catch(() => '')
+    const large = [...new Set(open.split('\0'))].filter((f) => f && isLarge(join(project.path, f)))
     // One unreadable file must not hide all other changes.
-    await this.snapshots(project, ['-c', 'advice.addEmbeddedRepo=false', 'add', '-A', '--ignore-errors']).catch(() => {})
+    await this.run(project.path, [
+      `--git-dir=${this.storeDir(project.id)}`, '--work-tree=.', '-c', 'advice.addEmbeddedRepo=false', 'add', '-A', '--ignore-errors', '--pathspec-from-file=-', '--pathspec-file-nul'
+    ], ['.', ...large.map((f) => `:(exclude,literal)${f}`)].join('\0')).catch(() => {})
   }
 
   /** Starts from the files that the user's repository already has. Without it, the first snapshot of a large project takes minutes. */
@@ -122,7 +135,7 @@ export class Changes {
       const [base, head] = await Promise.all([
         this.snapshot(project), this.git(project.path, ['rev-parse', '--verify', '-q', 'HEAD']).then((s) => s.trim(), () => null)
       ])
-      this.store.beginChanges(runId, base, head)
+      if (!this.skipped.delete(runId)) this.store.beginChanges(runId, base, head)
     } catch (e) {
       console.error('No snapshot before the run:', (e as Error).message)
     }
@@ -131,7 +144,10 @@ export class Changes {
   /** Returns the files that changed during the run. */
   async end(runId: number): Promise<string[]> {
     const row = this.store.openChanges().find((r) => r.runId === runId)
-    if (!row) return []
+    if (!row) {
+      this.skipped.add(runId)
+      return []
+    }
     try {
       const project = this.store.projectOf(row.conversationId)
       const end = await this.snapshot(project)

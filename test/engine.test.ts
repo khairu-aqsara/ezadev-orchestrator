@@ -15,10 +15,13 @@ type Turn = (call: (tool: string, args?: object) => string, prompt: string, edit
 let dir: string, store: Store, board: Board, engine: Engine, conversation: number
 let script: Record<string, Turn[]>
 let opened: { role: string; sessionId: string | null; model: string; agent: string }[]
+let closeAgent: () => void
 let failOpen: string | null, failAgent: string | null
 /** Files that change during each run, in the order of the runs that end. */
 let touched: (roleId: string) => string[]
 let undone: number[]
+/** Holds up the snapshot before each run. */
+let snapshot: Promise<void>
 /** Plays the user who accepts everything at once. */
 let accept: boolean
 let calls: string[]
@@ -35,7 +38,7 @@ const runner: AgentRunner = {
     if (failOpen === o.role.id) throw new Error('no login')
     const call = (tool: string, args: object = {}): string => board.call(o.actor as Actor, tool, args).text
     return {
-      sessionId: o.sessionId ?? `s${opened.length}`, resumed: o.sessionId !== null, model: 'Real Model 1', cancel() {}, close() {},
+      sessionId: o.sessionId ?? `s${opened.length}`, resumed: o.sessionId !== null, model: 'Real Model 1', cancel() {}, close: () => closeAgent(),
       async prompt(text, shown = []) {
         files.push(...shown.map((i) => i.path))
         const turn = script[o.role.id]?.shift()
@@ -69,7 +72,7 @@ const roleOf = (run: number): string => store.projects().flatMap((p) => p.conver
 
 function start(limits?: Limits): void {
   engine = new Engine(store, board, runner, {
-    begin: async (id) => store.beginChanges(id, 'base', null),
+    begin: async (id) => { await snapshot; store.beginChanges(id, 'base', null) },
     async end(id) {
       const paths = touched(roleOf(id))
       store.endChanges(id, 'end', paths)
@@ -94,7 +97,7 @@ beforeEach(() => {
   board = new Board(store)
   start()
   conversation = store.createConversation(store.addProject('p', dir).id)
-  script = {}; opened = []; failOpen = null; failAgent = null; touched = () => []; undone = []; accept = true; calls = []; files = []; check = () => true; permission = async () => true
+  script = {}; opened = []; closeAgent = () => {}; failOpen = null; failAgent = null; touched = () => []; undone = []; snapshot = Promise.resolve(); accept = true; calls = []; files = []; check = () => true; permission = async () => true
 })
 afterEach(() => { engine.shutdown(); rmSync(dir, { recursive: true }) })
 
@@ -647,6 +650,34 @@ test('the backup continues a conversation with its history until the user goes b
   await say('done?', 0)
   expect(who('orchestrator')).toEqual(['fake', 'spare', 'fake'])
 })
+
+test('the user can stop the orchestrator while the app still records the project', async () => {
+  let ready = (): void => {}, second = ''
+  snapshot = new Promise((r) => (ready = r))
+  script = { orchestrator: [(_, p) => void (second = p)] }
+  engine.userMessage(conversation, 'first')
+  await vi.waitFor(() => expect(opened).toHaveLength(1))
+  engine.stopOrchestrator(conversation)
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0))
+  expect(script.orchestrator).toHaveLength(1)
+  ready()
+  engine.userMessage(conversation, 'do this instead')
+  await vi.waitFor(() => expect(second).toContain('do this instead'))
+})
+
+test('an orchestrator that ignores the stop is closed, and the next message starts a new process', async () => {
+  let fail = (_: Error): void => {}, second = ''
+  closeAgent = () => fail(new Error('The connection was closed.'))
+  script = { orchestrator: [() => new Promise<void>((_, reject) => (fail = reject)), (_, p) => void (second = p)] }
+  engine.userMessage(conversation, 'first')
+  await vi.waitFor(() => expect(script.orchestrator).toHaveLength(1))
+  engine.stopOrchestrator(conversation)
+  await vi.waitFor(() => expect(store.activeRuns(conversation)).toHaveLength(0), { timeout: 6500 })
+  expect(store.messages(conversation).filter((m) => m.author === 'system')).toEqual([])
+  engine.userMessage(conversation, 'do this instead')
+  await vi.waitFor(() => expect(second).toContain('do this instead'))
+  expect(opened).toHaveLength(2)
+}, 9000)
 
 const share = (role: string, ...agents: string[]) => store.saveRole({ ...store.role(role)!, extra: agents.map((agentId) => ({ agentId, model: '', effort: '' })) })
 const files3 = ['a.ts', 'b.ts', 'c.ts']
