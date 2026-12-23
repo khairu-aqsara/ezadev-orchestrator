@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowUp, Bug, Check, DraftingCompass, FileText, GitBranch, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, SquareTerminal, Undo2, Wrench, X
+  ArrowUp, Bug, Check, DraftingCompass, FileText, GitBranch, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, Undo2, Wrench, X
 } from 'lucide-react'
 import type { Agent, Approval, DocumentKind, GitInfo, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
@@ -10,7 +10,7 @@ import { ACCEPT, prepare, Sent, Uploads } from './Attachments.tsx'
 import type { Panel } from './App.tsx'
 import { Markdown } from './Markdown.tsx'
 import { branchName } from './Tools.tsx'
-import { AgentMark, Elapsed, lastLine, PHASES, RoleAvatar } from './visuals.tsx'
+import { AgentMark, BackgroundCommands, Elapsed, lastLine, PHASES, RoleAvatar } from './visuals.tsx'
 
 export const DOCUMENTS: Record<DocumentKind, { name: string; icon: LucideIcon }> = {
   prd: { name: 'PRD', icon: FileText }, tech_spec: { name: 'Tech spec', icon: DraftingCompass }, decisions: { name: 'Decisions', icon: Scale }
@@ -145,15 +145,9 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onP
             <button className="primary" onClick={() => attempt(() => api.startWork(conversation.id))}><Check size={15} />Approve and start</button>
           </section>
         )}
-        {background.length > 0 && (
-          <section className="background" aria-label="Running in the background">
-            <div>
-              <p>{background.length} {background.length === 1 ? 'command runs' : 'commands run'} in the background</p>
-              {background.map((c) => <p key={c.startedAt + c.title} className="job"><SquareTerminal size={13} /><code className="ellipsis" title={c.title}>{c.title}</code><Elapsed since={c.startedAt} /></p>)}
-            </div>
-            {!thinking && <button className="soft" onClick={() => attempt(() => api.stopBackground(conversation.id))}><Square size={11} fill="currentColor" />Stop</button>}
-          </section>
-        )}
+        <BackgroundCommands commands={background}>
+          {!thinking && <button className="soft" onClick={() => attempt(() => api.stopBackground(conversation.id))}><Square size={11} fill="currentColor" />Stop</button>}
+        </BackgroundCommands>
         <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
           <Uploads files={files} onRemove={(file) => setFiles((f) => f.filter((x) => x !== file))} />
           <textarea ref={input} rows={1} value={draft} aria-label="Message to the orchestrator" placeholder="Message the orchestrator"

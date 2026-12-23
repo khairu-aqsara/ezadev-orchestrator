@@ -1,11 +1,11 @@
 import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react'
-import { Check, CornerDownRight, FileDiff, FileLock2, Gauge, ListChecks, MessageCircleQuestion, OctagonAlert, Pause, Play, Undo2 } from 'lucide-react'
+import { Check, CornerDownRight, FileDiff, FileLock2, Gauge, ListChecks, MessageCircleQuestion, OctagonAlert, Pause, Play, Square, Undo2 } from 'lucide-react'
 import { isSettled, isStarted, overlaps } from '../../shared/scope.ts'
-import type { Agent, Role, Snapshot, Task, TaskStatus, UsageRow } from '../../shared/types.ts'
+import type { ActiveRun, Agent, Role, Snapshot, Task, TaskStatus, UsageRow } from '../../shared/types.ts'
 import { api } from './api.ts'
 import type { Panel } from './App.tsx'
 import { ChangesPanel, DocumentPanel, TaskPanel, UsagePanel } from './Panels.tsx'
-import { COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, RunAgent, ToolIcon, newTokens, short } from './visuals.tsx'
+import { CardCommands, COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, RunAgent, ToolIcon, newTokens, short } from './visuals.tsx'
 
 const COLUMNS: { name: string; tone: string; statuses: TaskStatus[]; optional?: boolean }[] = [
   { name: 'Todo', tone: 'todo', statuses: ['todo'] },
@@ -75,7 +75,7 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
                   })}>
                   <h2><Icon size={15} /><span>{column.name}</span>{items.length > 0 && <span className="count">{items.length}</span>}</h2>
                   <div className="cards">
-                    {items.map((t) => <Card key={t.id} task={t} snapshot={snapshot} roles={roles} agents={agents} onOpen={() => onPanel({ type: 'task', id: t.id })} onDrag={setDragged} />)}
+                    {items.map((t) => <Card key={t.id} attempt={attempt} task={t} snapshot={snapshot} roles={roles} agents={agents} onOpen={() => onPanel({ type: 'task', id: t.id })} onDrag={setDragged} />)}
                   </div>
                 </section>
               )
@@ -122,11 +122,11 @@ function TeamStrip({ snapshot, roles, onPanel }: Pick<Props, 'snapshot' | 'roles
         return (runs.length ? runs : [undefined]).map((run) => ({ role, run }))
       }).map(({ role, run }) => {
         const task = tasks.find((t) => t.id === run?.taskId)
-        const state = task && run ? `${run.purpose === 'review' ? 'Reviewing' : 'Working on'} T${task.seq}` : 'Planning'
+        const state = task && run ? `${run.waiting ? 'Waiting,' : run.purpose === 'review' ? 'Reviewing' : 'Working on'} T${task.seq}` : 'Planning'
         return (
           <button key={run?.id ?? role.id} className={`member ${hueOf(role)} ${run ? 'active' : ''}`} aria-label={`${role.name}: ${run ? state : 'idle'}`} disabled={!task}
             title={run ? `${run.agentLabel}${run.model && `, ${run.model}`}` : `${role.name} is idle`} onClick={() => task && onPanel({ type: 'task', id: task.id })}>
-            <RoleAvatar role={role} size={28} busy={!!run} />
+            <RoleAvatar role={role} size={28} busy={!!run && !run.waiting} />
             {run && <span><strong>{role.name}</strong><small>{state}</small></span>}
           </button>
         )
@@ -135,7 +135,21 @@ function TeamStrip({ snapshot, roles, onPanel }: Pick<Props, 'snapshot' | 'roles
   )
 }
 
-function Card({ task, snapshot, roles, agents, onOpen, onDrag }: { task: Task; snapshot: Snapshot; roles: Role[]; agents: Agent[]; onOpen(): void; onDrag(task: Task | null): void }) {
+/** Stops the task that runs, or resumes the one that the user stopped. */
+export function TaskSwitch({ task, run, attempt, named = false }: { task: Task; run: ActiveRun | undefined; attempt: Props['attempt']; named?: boolean }) {
+  const stop = (): void => {
+    const lost = run!.background.map((c) => c.title).join('\n')
+    if (!lost || confirm(`Stop T${task.seq}? What it runs in the background ends too:\n\n${lost}`)) void attempt(() => api.stopTask(task.id))
+  }
+  const look = named ? '' : 'icon task-switch'
+  if (task.held)
+    return run ? <span className={named ? 'muted' : 'task-switch muted'}>Stopping</span>
+      : <button className={named ? 'primary' : look} aria-label={`Resume T${task.seq}`} title="Resume this task" onClick={() => attempt(() => api.resumeTask(task.id))}><Play size={13} />{named && 'Resume task'}</button>
+  if (!run || isSettled(task)) return null
+  return <button className={look} aria-label={`Stop T${task.seq}`} title="Stop this task. The others go on." onClick={stop}><Square size={11} fill="currentColor" />{named && 'Stop task'}</button>
+}
+
+function Card({ task, snapshot, roles, agents, attempt, onOpen, onDrag }: { attempt: Props['attempt']; task: Task; snapshot: Snapshot; roles: Role[]; agents: Agent[]; onOpen(): void; onDrag(task: Task | null): void }) {
   const run = snapshot.activeRuns.find((r) => r.taskId === task.id)
   const waitsFor = task.status === 'todo'
     ? snapshot.tasks.filter((t) => task.dependsOn.includes(t.seq) && !isSettled(t)) : []
@@ -144,12 +158,14 @@ function Card({ task, snapshot, roles, agents, onOpen, onDrag }: { task: Task; s
     ? snapshot.tasks.filter((t) => t.id !== task.id && isStarted(t) && !t.parked && (!t.files.length || !task.files.length || overlaps(t.files, task.files))) : []
   const line = lastLine(run?.latest ?? null)
   return (
+    <div className="card-slot" style={{ viewTransitionName: `card-${task.id}` }}>
     <button className={`card ${task.status} ${run ? 'live-card' : ''}`} onClick={onOpen} draggable={task.status === 'signoff' && !run}
       title={task.status === 'signoff' ? 'Drag to Done to accept it, or to Rejected to send it back' : undefined}
-      onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; onDrag(task) }} onDragEnd={() => onDrag(null)} style={{ viewTransitionName: `card-${task.id}` }}>
+      onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; onDrag(task) }} onDragEnd={() => onDrag(null)}>
       <span className="card-top">
         <span className="seq">T{task.seq}</span>
         {task.rejections > 0 && <span className="tag rejected" title={`Rejected ${task.rejections} times`}><Undo2 size={11} />{task.rejections}</span>}
+        {task.held && !run && <span className="tag">Stopped</span>}
         {task.status === 'cancelled' && <span className="tag">{task.undone ? 'Undone' : 'Cancelled'}</span>}
         {task.status === 'in_review' && task.unchecked && <span className="tag" title="The app runs the checks of the project">Checks</span>}
         {task.status === 'needs_discussion' && <span className="tag waiting"><MessageCircleQuestion size={11} />Question</span>}
@@ -158,19 +174,23 @@ function Card({ task, snapshot, roles, agents, onOpen, onDrag }: { task: Task; s
       <span className="card-title">{task.title}</span>
       {run && run.purpose !== 'check' && <RunAgent run={run} agents={agents} />}
       <span className="card-foot">
-        <Track task={task} roles={roles} running={!!run} />
+        <Track task={task} roles={roles} running={!!run && !run.waiting} />
         {waitsFor.length > 0
           ? <span className="meta" title="Starts after these tasks"><CornerDownRight size={12} />{waitsFor.map((t) => `T${t.seq}`).join(', ')}</span>
           : holders.length > 0
             ? <span className="meta" title="Waits for files that these tasks have"><FileLock2 size={12} />{holders.map((t) => `T${t.seq}`).join(', ')}</span>
             : <span className="meta" title="Acceptance criteria"><ListChecks size={13} />{task.criteria.length}</span>}
       </span>
-      {run && (
+      {run && <CardCommands run={run} />}
+      {run && !run.waiting && (
         <span className="live">
           <ToolIcon text={line ?? ''} /><span className="shimmer ellipsis">{line ?? `${run.agentLabel} is starting`}</span><Elapsed since={run.startedAt} />
         </span>
       )}
     </button>
+    {/* Next to the card, because a button cannot hold another one. */}
+    <TaskSwitch task={task} run={run} attempt={attempt} />
+    </div>
   )
 }
 

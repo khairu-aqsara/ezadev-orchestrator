@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +9,7 @@ import type { ToolCallInfo } from '../src/main/acp.ts'
 import { overlaps } from '../src/shared/scope.ts'
 import { Engine, type AgentRunner, type OpenOptions } from '../src/main/engine.ts'
 import type { Limits } from '../src/main/watchdog.ts'
-import { DEFAULT_ROLES } from '../src/main/team.ts'
+import { DEFAULT_ROLES, renewed } from '../src/main/team.ts'
 
 type Turn = (call: (tool: string, args?: object) => string, prompt: string, edit: (file: string) => Promise<boolean>, update?: OpenOptions['onUpdate']) => void | Promise<void>
 
@@ -85,7 +86,7 @@ function start(limits?: Limits): void {
       const task = store.tasks(id).find((t) => t.status === 'signoff' && !store.activeRuns(id).some((r) => r.taskId === t.id))
       if (task) try { engine.signOff(task.id) } catch { /* The run is about to end. */ }
     },
-    permission: () => permission(), attention: (_, a) => void calls.push(a.title),
+    stopped() {}, permission: () => permission(), attention: (_, a) => void calls.push(a.title),
     check: async (command) => ({ ok: await check(command), output: `output of ${command}`, seconds: 1 })
   }, limits)
 }
@@ -221,6 +222,91 @@ test('pause keeps the task, and resume continues its session', async () => {
   engine.startWork(conversation)
   await vi.waitFor(() => expect(phase()).toBe('finished'))
   expect(resumed).toContain('interrupted')
+})
+
+test('the user stops one task, the others go on, and resume continues its session', async () => {
+  let release = (): void => {}, resumed = ''
+  script = {
+    orchestrator: [() => {}],
+    implementor: [() => new Promise<void>((r) => (release = r)), (c, p, e) => { resumed = p; submit(c, p, e) }],
+    analyst: [submit], architect: [submit]
+  }
+  await runPlan(task({ gates: [], files: ['a'] }), task({ role: 'analyst', gates: [], files: ['b'] }), task({ role: 'architect', gates: [], files: ['a/x'] }))
+  await vi.waitFor(() => expect(statuses()).toEqual(['in_progress', 'done', 'todo']))
+  const [first, second] = store.tasks(conversation)
+  expect(() => engine.stopTask(second.id)).toThrow('does not run')
+  engine.stopTask(first.id)
+  release()
+  await vi.waitFor(() => expect(store.taskRuns(first.id)[0].status).toBe('cancelled'))
+  await settle()
+  // It does not start again, and the task that shares its files still waits.
+  expect(statuses()).toEqual(['in_progress', 'done', 'todo'])
+  expect(phase()).toBe('running')
+  expect(board.overview(conversation)).toContain('T1 [in_progress, stopped by the user]')
+  board.call({ conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }, 'add_comment', { task: 'T1', text: 'Skip the crash test.' })
+  engine.resumeTask(first.id)
+  await vi.waitFor(() => expect(statuses()).toEqual(['done', 'done', 'done']))
+  expect(resumed).toMatch(/Orchestrator: Skip the crash test\.[^]*interrupted/)
+  expect(opened.filter((o) => o.role === 'implementor')[1].sessionId).not.toBeNull()
+})
+
+test('the orchestrator can cancel a task that the user stopped, but not one that runs', async () => {
+  let release = (): void => {}
+  script = { orchestrator: [], implementor: [() => new Promise<void>((r) => (release = r))] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(script.implementor).toHaveLength(0))
+  const actor: Actor = { conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }
+  const cancel = () => board.call(actor, 'cancel_task', { task: 'T1', reason: 'not needed' }).isError
+  expect(cancel()).toBe(true)
+  engine.stopTask(store.tasks(conversation)[0].id)
+  release()
+  await vi.waitFor(() => expect(store.taskRuns(store.tasks(conversation)[0].id)[0].status).toBe('cancelled'))
+  expect(cancel()).toBe(false)
+  expect(store.tasks(conversation)[0]).toMatchObject({ status: 'cancelled', held: false })
+})
+
+test('the orchestrator interrupts a member, who continues its session with the new instruction', async () => {
+  let release = (): void => {}, next = '', late = ''
+  script = {
+    orchestrator: [() => {}],
+    implementor: [async (c, p, e) => { await new Promise<void>((r) => (release = r)); submit((t, a) => (late = c(t, a)), p, e) }, (c, p, e) => { next = p; submit(c, p, e) }]
+  }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(script.implementor).toHaveLength(1))
+  await settle()
+  const lead: Actor = { conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }
+  expect(board.call(lead, 'instruct_member', { task: 'T1', instruction: 'Hand over now.' }).isError).toBe(false)
+  await settle()
+  release()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(late).toContain('interrupted you')
+  expect(next).toMatch(/New instruction from the orchestrator[^]*Hand over now\./)
+  expect(runs()).toEqual(['cancelled', 'finished'])
+  expect(opened.filter((o) => o.role === 'implementor')[1].sessionId).not.toBeNull()
+  expect(board.call(lead, 'instruct_member', { task: 'T1', instruction: 'x' }).text).toContain('Nobody works on T1')
+})
+
+test('the orchestrator stops a running task, changes it, and resumes it', async () => {
+  let release = (): void => {}, next = ''
+  script = { orchestrator: [() => {}], implementor: [() => new Promise<void>((r) => (release = r)), (c, p, e) => { next = p; submit(c, p, e) }] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(script.implementor).toHaveLength(1))
+  await settle()
+  const lead: Actor = { conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }
+  const change = () => board.call(lead, 'update_task', { task: 'T1', acceptance_criteria: ['cron works'] })
+  expect(change().text).toContain('stop_task first')
+  board.call(lead, 'stop_task', { task: 'T1', reason: 'less scope' })
+  await settle()
+  release()
+  await vi.waitFor(() => expect(runs()).toEqual(['cancelled']))
+  expect(board.overview(conversation)).toContain('stopped by the orchestrator')
+  expect(change().isError).toBe(false)
+  await settle()
+  expect(script.implementor).toHaveLength(1)
+  board.call(lead, 'resume_task', { task: 'T1' })
+  engine.tick()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(next).toContain('cron works')
 })
 
 test('a new orchestrator agent receives the chat and the board', async () => {
@@ -513,7 +599,7 @@ test('the orchestrator sets the checks once, and never over a choice of the user
   expect(checks()).toEqual([])
 })
 
-const SHORT: Limits = { silence: 150, tool: 450, tick: 10 }
+const SHORT: Limits = { silence: 150, tool: 450, tick: 10, wait: 300, wake: 60, sweep: 20 }
 const hang = () => new Promise<void>(() => {})
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const runs = () => store.taskRuns(store.tasks(conversation)[0].id).map((r) => r.status)
@@ -681,6 +767,76 @@ test('a command in the background stays visible after the turn, and stopping it 
   expect(engine.backgroundOf(conversation)).toEqual([])
   engine.userMessage(conversation, 'and now?')
   await vi.waitFor(() => expect(next).toMatch(/stopped before their end:\ncount all[^]*and now\?/))
+})
+
+const sleeper = () => spawn('sleep', ['30'])
+const working = () => store.activeRuns(conversation).find((r) => r.taskId !== null)!
+const member = () => engine.commandsOf(store.tasks(conversation)[0].id)
+
+test('a member that ends its turn waits for its command and then hears that it ended', async () => {
+  start(SHORT)
+  const child = sleeper()
+  let next = ''
+  script = { orchestrator: [() => {}], implementor: [(_c, _p, _e, u) => u!(background(child.pid!)), (c, p, e, u) => { next = p; submit(c, p, e, u) }] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(member()).toMatchObject({ waiting: true, background: [{ title: 'count all' }] }))
+  await wait(100)
+  expect(next).toBe('')
+  child.kill()
+  await vi.waitFor(() => expect(phase()).toBe('finished'), 2000)
+  expect(next).toMatch(/These commands of yours ended:\ncount all/)
+  expect(runs()).toEqual(['finished'])
+  expect(member()).toEqual({ background: [], waiting: false })
+})
+
+test('a member that goes on by itself after its command gets no prompt', async () => {
+  start(SHORT)
+  const child = sleeper()
+  script = { orchestrator: [() => {}], implementor: [(call, p, e, u) => {
+    u!({ ...(background(child.pid!) as object), _meta: { claudeCode: {} } } as never)
+    child.on('exit', () => {
+      u!(says('It ended.'))
+      setTimeout(() => { submit(call, p, e, u); u!({ sessionUpdate: 'usage_update', cost: { amount: 0.5 } }) }, 80)
+    })
+  }] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(member().waiting).toBe(true))
+  await wait(50)
+  child.kill()
+  await vi.waitFor(() => expect(phase()).toBe('finished'), 2000)
+  expect(runs()).toEqual(['finished'])
+})
+
+test('a command that never ends does not hold a task, and the history names what the app stopped', async () => {
+  start(SHORT)
+  const child = sleeper()
+  let next = ''
+  script = { orchestrator: [() => {}], implementor: [(_c, _p, _e, u) => u!(background(child.pid!)), (c, p, e, u) => { next = p; submit(c, p, e, u) }] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'), 2000)
+  expect(next).toContain('still run after')
+  expect(store.events(store.tasks(conversation)[0].id).map((e) => e.body).join()).toContain('so the app stopped it:\n- `` count all ``')
+  child.kill()
+})
+
+test('a pause ends the wait, and a member that polls with sleep counts as waiting', async () => {
+  start({ ...SHORT, wait: 60_000, tool: 60_000 })
+  const child = sleeper()
+  let go = () => {}
+  script = { orchestrator: [() => {}], implementor: [(_c, _p, _e, u) => {
+    u!(background(child.pid!))
+    u!({ sessionUpdate: 'tool_call', toolCallId: 'p', status: 'in_progress', rawInput: { command: 'sleep 560; tail x.log' } })
+    return new Promise<void>((r) => { go = r })
+  }] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(member().waiting).toBe(true))
+  go()
+  await wait(60)
+  expect(member().waiting).toBe(true)
+  engine.pauseWork(conversation)
+  await vi.waitFor(() => expect(working()).toBeUndefined())
+  expect(runs()).toEqual(['cancelled'])
+  child.kill()
 })
 
 test('a turn that the agent starts by itself is a run, and its text is a new message', async () => {
@@ -902,4 +1058,21 @@ test('the cost of an old session starts at its next report, and a restarted coun
   expect(cost()).toBe(0.5)
   store.addCost(run, 'old', 0.25, true)
   expect(cost()).toBe(0.75)
+})
+
+test('a new default text replaces an earlier default, but never a text of the user', () => {
+  const old = 'Implement the assigned task in the smallest change that meets the criteria. Reuse existing code and follow the nearest example. Run the build, type check, and relevant tests before you submit.'
+  const role = { ...store.role('implementor')!, instructions: old, model: 'x' }
+  expect(renewed(role)).toEqual({ ...role, instructions: DEFAULT_ROLES.find((r) => r.id === 'implementor')!.instructions })
+  expect(renewed({ ...role, instructions: old + ' Use tabs.' })).toBeNull()
+  expect(renewed(renewed(role)!)).toBeNull()
+})
+
+test('the assignee leaves the proof to the tester only when the task has one', async () => {
+  const prompts: string[] = []
+  const keep: Turn = (c, p, e) => { prompts.push(p); submit(c, p, e) }
+  script = { orchestrator: [() => {}], implementor: [keep, keep], tester: [approve] }
+  await runPlan(task({ gates: ['tester'] }), task({ gates: [], depends_on: ['T1'] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(prompts.map((p) => p.includes('The tester proves'))).toEqual([true, false])
 })

@@ -23,11 +23,14 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 17. The user can undo a task. The app refuses when a file holds later work.
 18. Each project has a short list of lessons that every member reads. The orchestrator adds to it, and the user can change it.
 19. The user sees the tokens of each run, and the cost and tokens of the request by member and model. The sidebar shows the cost and tokens of today and of the last 7 days in all projects, and the plan limits that an agent reports.
-20. The chat shows the commands that the orchestrator runs in the background, and the user can stop them.
+20. The user sees each command that an agent runs in the background: in the chat for the orchestrator, and on the card and in the task for a member. The user can stop those of the orchestrator. A member can end its turn and wait for its command. The board then shows that it waits, and it goes on when the command ends.
 21. An approval does not count when the files of the task change during the review.
 22. A task that passed its gates waits for the sign-off of the user. The user drags it to Done, or to Rejected with a reason, and then it goes back to the assignee. No agent can sign off.
 23. The activity of a task reads from top to bottom. The latest response is at the end, and a line with the time separates the responses.
 24. A right sidebar shows the git state of the project (branch, distance to the remote branch, uncommitted files, latest commits) and a terminal in the project folder. The user collapses each part or hides the sidebar. The message field shows the branch.
+25. The user stops one task while the others go on, and resumes it later. It keeps its files, its agent, and its session.
+26. The orchestrator controls the members who work. It interrupts one with a new instruction, and it stops, changes, resumes, or cancels a started task.
+27. The team tests each thing once. The app runs the check commands, the tester proves the criteria, and the assignee tries its change once. Without a tester, the assignee proves the criteria.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

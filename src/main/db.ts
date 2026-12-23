@@ -57,7 +57,8 @@ const ADDED_COLUMNS = {
   projects: { checks: "TEXT NOT NULL DEFAULT 'null'", skipIndex: 'INTEGER NOT NULL DEFAULT 0', lessons: "TEXT NOT NULL DEFAULT '[]'" },
   tasks: {
     files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0',
-    runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0', undone: 'INTEGER NOT NULL DEFAULT 0'
+    runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0', undone: 'INTEGER NOT NULL DEFAULT 0',
+    held: 'INTEGER NOT NULL DEFAULT 0'
   },
   conversations: { orchestrator: 'TEXT' },
   runs: { tokens: 'INTEGER NOT NULL DEFAULT 0', cachedTokens: 'INTEGER NOT NULL DEFAULT 0', outputTokens: 'INTEGER NOT NULL DEFAULT 0', cost: 'REAL NOT NULL DEFAULT 0' },
@@ -99,7 +100,7 @@ const withAttachments = <T>(r: Row): T => ({ ...r, attachments: JSON.parse(r.att
 const toTask = (r: Row): Task =>
   ({
     ...r, criteria: JSON.parse(r.criteria), gates: JSON.parse(r.gates), dependsOn: JSON.parse(r.dependsOn), files: JSON.parse(r.files),
-    parked: !!r.parked, exclusive: !!r.exclusive, runChecks: !!r.runChecks, unchecked: !!r.unchecked, undone: !!r.undone
+    parked: !!r.parked, exclusive: !!r.exclusive, runChecks: !!r.runChecks, unchecked: !!r.unchecked, undone: !!r.undone, held: !!r.held
   }) as Task
 
 export class Store {

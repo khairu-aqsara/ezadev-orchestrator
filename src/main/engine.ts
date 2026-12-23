@@ -6,6 +6,7 @@ import type { InboxItem, Store } from './db.ts'
 import { editedProjectFiles } from './policy.ts'
 import { Background } from './background.ts'
 import { LIMITS, type Limits, Watchdog } from './watchdog.ts'
+import { MemberCommands } from './member-commands.ts'
 import type { AgentChoice, Attachment, BackgroundCommand, Role, Run, Task, Usage } from '../shared/types.ts'
 
 export interface AgentHandle {
@@ -35,6 +36,8 @@ export interface AgentRunner {
 }
 
 export interface EngineHooks {
+  /** A stopped member no longer waits for an answer of the user. */
+  stopped(taskId: number): void
   changed(conversationId: number): void
   permission(role: Role, actor: Actor, cwd: string, call: ToolCallInfo): Promise<boolean>
   attention(conversationId: number, attention: Attention): void
@@ -80,6 +83,9 @@ interface ActiveTask {
   /** Files that the app refused because another task has them. */
   refused: string[]
   handle: Pick<AgentHandle, 'cancel' | 'close'> | null
+  /** Absent for a step without an agent. */
+  commands?: MemberCommands
+  actor?: Actor
   stopped: boolean
   /** Ends the wait for the first snapshot. */
   release?(): void
@@ -89,6 +95,9 @@ interface ActiveTask {
   /** The agent and role that do the step. Null for a check run, which needs no agent. */
   member: string | null
 }
+
+/** A command can have backticks and line breaks. */
+const inCode = (command: string): string => `\`\` ${command.replace(/\s+/g, ' ').slice(0, 300)} \`\``
 
 const keyOf = ({ agentId, model, effort }: AgentChoice): string => JSON.stringify([agentId, model, effort])
 const memberOf = (role: Role, choice: AgentChoice): string => `${role.id}:${keyOf(choice)}`
@@ -149,6 +158,8 @@ export class Engine {
     this.runner = runner
     this.changes = changes
     this.hooks = hooks
+    // After the transaction of the call, because a stop writes to the board too.
+    board.interrupt = (id) => queueMicrotask(() => this.interrupt(id))
   }
 
   tick(): void {
@@ -230,7 +241,7 @@ export class Engine {
   private nextTask(projectId: number): Task | undefined {
     const all = this.projectTasks(projectId)
     const settled = new Set(all.filter((t) => isSettled(t) && !this.activeTasks.get(t.id)?.review).map((t) => `${t.conversationId}:${t.seq}`))
-    const idle = all.filter((t) => !this.activeTasks.has(t.id) && this.store.conversation(t.conversationId)!.phase === 'running')
+    const idle = all.filter((t) => !this.activeTasks.has(t.id) && !t.held && this.store.conversation(t.conversationId)!.phase === 'running')
     // Finish what is on the way before anything new starts.
     const ready = [
       ...idle.filter((t) => t.status === 'in_progress'),
@@ -332,6 +343,8 @@ export class Engine {
       status = 'failed'
       error = (e as Error).message
     }
+    const left = active.commands?.close() ?? []
+    if (left.length) this.store.addEvent(task.id, 'system', 'system', `Still ran in the background at the end of the run, so the app stopped it:\n${left.map((c) => `- ${inCode(c)}`).join('\n')}`)
     active.handle?.close()
     // Before other tasks start, so that their changes do not mix in.
     const changed = await this.changes.end(runId)
@@ -359,6 +372,8 @@ export class Engine {
     if (review) this.afterReview(task, after, role.name, changed)
     this.recorders.delete(runId)
     this.activeTasks.delete(task.id)
+    // The agent finished the task at the moment of the stop.
+    if (this.store.task(task.id)?.held && isSettled(this.store.task(task.id)!)) this.store.updateTask(task.id, { held: false })
     if (!this.closed && this.store.task(task.id)?.status === 'signoff')
       this.hooks.attention(task.conversationId, { title: `T${task.seq} waits for your sign-off`, body: task.title })
     this.hooks.changed(task.conversationId)
@@ -436,15 +451,17 @@ export class Engine {
   private async work(task: Task, role: Role, review: boolean, active: ActiveTask, runId: number, replaceable: boolean): Promise<void> {
     const cwd = this.store.projectOf(task.conversationId).path
     const actor: Actor = { conversationId: task.conversationId, roleId: role.id, kind: review ? 'gate' : 'worker', taskId: task.id }
+    active.actor = actor
     // A gate starts empty each time, so that it judges the files and not its memory.
     const oldSession = !review && task.sessionAgent === role.agentId ? task.sessionId : null
     const recorded = this.changes.begin(runId, task.conversationId)
     const watchdog = new Watchdog(this.limits)
     const record = this.recorder(runId, task.conversationId)
+    const commands = active.commands = new MemberCommands(watchdog, this.limits, () => this.hooks.changed(task.conversationId))
     const handle = await this.runner.open({
       // A tester who is the assignee may write files. The same role as a gate may not.
       role: { ...role, kind: actor.kind }, actor, cwd, sessionId: oldSession,
-      onUpdate: (u) => { watchdog.seen(u); record(u); this.recordSpending(runId, role.agentId, active.handle as AgentHandle | null, u) },
+      onUpdate: (u) => { watchdog.seen(u); commands.seen(u); record(u); this.recordSpending(runId, role.agentId, active.handle as AgentHandle | null, u) },
       onPermission: async (call) => (review || this.claim(task.id, active, call, cwd)) && watchdog.question(this.hooks.permission(role, actor, cwd, call))
     })
     active.handle = handle
@@ -456,9 +473,11 @@ export class Engine {
 
     const note = task.pendingNote
     let prompt: string
-    if (handle.resumed) prompt = note ?? 'Your work was interrupted. Check the state of the files, finish the task, and call submit_work.'
+    if (handle.resumed) prompt = [this.newComments(task, role, runId), note ?? 'Your work was interrupted. Check the state of the files, finish the task, and call submit_work.'].filter(Boolean).join('\n\n')
     else {
-      const goal = review ? `Judge the work on T${task.seq}.` : `Do T${task.seq}.`
+      // Next to the criteria, because a rule that stands far from them gets lost.
+      const tested = task.gates.includes('tester') ? ' The tester proves the acceptance criteria after you, and the app runs the listed checks. So run neither: try one normal case of your change, then call submit_work.' : ''
+      const goal = review ? `Judge the work on T${task.seq}.` : `Do T${task.seq}.${tested}`
       prompt = [this.board.brief(this.store.task(task.id)!), note, goal].filter(Boolean).join('\n\n')
     }
     const failure = this.retries.get(task.id)
@@ -467,8 +486,15 @@ export class Engine {
     prompt = [warning, this.neighbours(task.id, active.projectId), prompt].filter(Boolean).join('\n\n')
     const waiting = review ? 'in_review' : 'in_progress'
     const closing = review ? 'approve_task or reject_task' : 'submit_work'
-    for (let nudges = 0; ; nudges++) {
+    const isSettledNow = (): boolean => active.stopped || active.refused.length > 0 || this.hasMoved(task, this.store.task(task.id)!, waiting)
+    for (let nudges = 0; ;) {
       this.addUsage(runId, await watchdog.watch(() => handle.prompt(prompt)))
+      let outcome: Awaited<ReturnType<MemberCommands['wait']>> = 'worked'
+      let awaited = ''
+      while (outcome === 'worked' && !isSettledNow() && commands.list().length) {
+        awaited = commands.list().map((c) => c.title).join('\n')
+        outcome = await commands.wait()
+      }
       if (active.stopped) return
       const after = this.store.task(task.id)!
       if (this.hasMoved(task, after, waiting)) return
@@ -481,6 +507,10 @@ export class Engine {
         })
         return
       }
+      if (outcome === 'ended') {
+        prompt = `<background>\nThese commands of yours ended:\n${awaited}\n</background>\n\nRead their output and finish the work. Then call ${closing} on the ezadev_board server.`
+        continue
+      }
       if (nudges === MAX_NUDGES) {
         const reason = `${role.name} ended ${nudges + 1} turns without calling ${closing}.`
         // Some agents answer with a text when their limit is reached.
@@ -488,8 +518,16 @@ export class Engine {
         this.board.block(after, reason)
         return
       }
-      prompt = `The board has not received a call from you, so T${task.seq} is still open. If an action was denied, continue without it. Finish the work, then call ${closing} on the ezadev_board server. If you cannot continue, call ask_orchestrator.`
+      nudges++
+      prompt = `${outcome === 'overdue' ? `<background>\nThese commands of yours still run after ${Math.round(this.limits.wait / 60_000)} minutes:\n${awaited}\nStop each one that does not end by itself, such as a server.\n</background>\n\n` : ''}The board has not received a call from you, so T${task.seq} is still open. If an action was denied, continue without it. Finish the work, then call ${closing} on the ezadev_board server. If you cannot continue, call ask_orchestrator.`
     }
+  }
+
+  /** What others wrote on the task since the assignee last started. Its session does not have that. */
+  private newComments(task: Task, role: Role, runId: number): string {
+    const since = this.store.taskRuns(task.id).findLast((r) => r.id < runId && r.purpose === 'work')?.startedAt ?? ''
+    const comments = this.store.events(task.id).filter((e) => e.type === 'comment' && e.actor !== role.name && e.createdAt > since)
+    return comments.length ? `<comments>\n${comments.map((c) => `${c.actor}: ${c.body}`).join('\n\n')}\n</comments>` : ''
   }
 
   private async runOrchestrator(conversationId: number): Promise<void> {
@@ -652,6 +690,12 @@ export class Engine {
 
   backgroundOf(conversationId: number): BackgroundCommand[] {
     return this.orchestrators.get(conversationId)?.background.list() ?? []
+  }
+
+  /** What a member left running, and whether it does nothing but wait for that. */
+  commandsOf(taskId: number | null): { background: BackgroundCommand[]; waiting: boolean } {
+    const commands = taskId === null ? undefined : this.activeTasks.get(taskId)?.commands
+    return { background: commands?.list() ?? [], waiting: commands?.waiting ?? false }
   }
 
   /** The agents have no common way to stop one command. The next message resumes the session. */
@@ -853,12 +897,44 @@ export class Engine {
     this.hooks.changed(conversationId)
   }
 
+  /** Stops one task until the user resumes it. The rest of the team goes on. */
+  stopTask(taskId: number): void {
+    const active = this.activeTasks.get(taskId)
+    if (!active || active.stopped || isSettled(this.store.task(taskId)!)) throw new Error('This task does not run now.')
+    this.store.updateTask(taskId, { held: true })
+    this.store.addEvent(taskId, 'User', 'system', 'Stopped this task.')
+    this.stopTasks((t) => t === active)
+    this.hooks.changed(active.conversationId)
+  }
+
+  resumeTask(taskId: number): void {
+    const task = this.store.task(taskId)!
+    if (!task.held) return
+    this.store.updateTask(taskId, { held: false })
+    this.store.addEvent(taskId, 'User', 'system', 'Resumed this task.')
+    this.hooks.changed(task.conversationId)
+    this.tick()
+  }
+
+  /** The orchestrator stopped the task, or has a new instruction for the member who works on it. */
+  private interrupt(taskId: number): void {
+    const active = this.activeTasks.get(taskId)
+    const { held } = this.store.task(taskId)!
+    // A check run has no member. The next one reads the instruction.
+    if (!active || active.stopped || (active.check && !held)) return
+    // A late handover would hide the instruction.
+    if (active.actor && !held) active.actor.interrupted = true
+    this.stopTasks((t) => t === active)
+  }
+
   private stopTasks(match: (t: ActiveTask) => boolean): void {
-    for (const active of this.activeTasks.values()) {
+    for (const [taskId, active] of this.activeTasks) {
       if (!match(active)) continue
       active.stopped = true
       active.release?.()
+      active.commands?.stop()
       active.handle?.cancel()
+      this.hooks.stopped(taskId)
       setTimeout(() => active.handle?.close(), CANCEL_MS).unref()
     }
   }

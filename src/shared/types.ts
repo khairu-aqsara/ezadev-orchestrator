@@ -125,6 +125,8 @@ export interface Task {
   runChecks: boolean
   /** Handed over, and the app has not finished the checks of the project yet. */
   unchecked: boolean
+  /** The user stopped it. It does not run until the user resumes it. */
+  held: boolean
   /** The user took its changes out of the project again. */
   undone: boolean
   rejections: number
@@ -289,23 +291,33 @@ export interface Fonts { all: string[]; fixed: string[] }
 
 export type SettingsTab = 'appearance' | 'team' | 'tasks' | 'tools' | 'about'
 
-/** A command that the orchestrator left running. */
+/** A command that an agent left running. */
 export interface BackgroundCommand {
   title: string
   startedAt: string
+}
+
+export interface ActiveRun extends Run {
+  /** The end of the latest text or tool call. */
+  latest: string | null
+  /** Commands of a member. Those of the orchestrator are in the snapshot, because they outlive its run. */
+  background: BackgroundCommand[]
+  /** The member does nothing until such a command ends. */
+  waiting: boolean
 }
 
 export interface Snapshot {
   conversation: Conversation
   messages: Message[]
   tasks: Task[]
-  activeRuns: (Run & { latest: string | null })[]
+  activeRuns: ActiveRun[]
   approvals: Approval[]
   documents: Document[]
   /** By role, agent, and model. */
   usage: UsageRow[]
   /** Continues the conversation now, because the chosen agent failed. */
   backup: AgentChoice | null
+  /** Of the orchestrator. */
   background: BackgroundCommand[]
 }
 
@@ -345,6 +357,8 @@ export interface Api {
   commit(conversationId: number, paths: string[], message: string): Promise<string>
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
   signOff(taskId: number): Promise<void>
+  stopTask(taskId: number): Promise<void>
+  resumeTask(taskId: number): Promise<void>
   /** Puts the files of a task back as they were before it. */
   undoTask(taskId: number): Promise<void>
   /** Null when the project is not a git repository. */

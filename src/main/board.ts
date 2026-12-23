@@ -15,6 +15,8 @@ export interface Actor {
   /** The task that a worker or a gate is on. */
   taskId: number | null
   usedCodeGraph?: boolean
+  /** The orchestrator gave a new instruction, and the member has not read it yet. */
+  interrupted?: boolean
 }
 
 export interface BoardTool {
@@ -41,6 +43,8 @@ export class Board {
   private store: Store
   /** Conversations whose first plan changed in the current orchestrator turn. The user has not seen it yet. */
   private unseenPlans = new Set<number>()
+  /** Stops the member that works on a task. The engine sets it. */
+  interrupt: (taskId: number) => void = () => {}
 
   constructor(store: Store) {
     this.store = store
@@ -239,7 +243,11 @@ export class Board {
   overview(conversationId: number): string {
     const tasks = this.store.tasks(conversationId)
     if (!tasks.length) return 'The board is empty.'
-    return tasks.map((t) => `T${t.seq} [${t.status}] ${t.title} (${t.roleId}${t.files.length ? `, files: ${t.files.join(' ')}` : ''}${t.dependsOn.length ? `, after ${t.dependsOn.map((n) => `T${n}`).join(' ')}` : ''})`).join('\n')
+    return tasks.map((t) => `T${t.seq} [${t.status}${t.held ? `, stopped by the ${this.stoppedBy(t)}` : ''}] ${t.title} (${t.roleId}${t.files.length ? `, files: ${t.files.join(' ')}` : ''}${t.dependsOn.length ? `, after ${t.dependsOn.map((n) => `T${n}`).join(' ')}` : ''})`).join('\n')
+  }
+
+  private stoppedBy(task: Task): string {
+    return this.store.events(task.id).findLast((e) => e.type === 'system' && e.body.startsWith('Stopped this task'))?.actor.toLowerCase() ?? 'user'
   }
 
   lessons(conversationId: number): string {
@@ -266,6 +274,7 @@ export class Board {
 
   call(actor: Actor, name: string, args: unknown): { text: string; isError: boolean } {
     const tool = this.toolsFor(actor.kind).find((t) => t.name === name)
+    if (actor.interrupted) return { text: 'The orchestrator interrupted you with a new instruction. End your turn. You get it in the next message.', isError: true }
     if (!tool) return { text: `Your role has no tool "${name}".`, isError: true }
     try {
       const input = z.object(tool.schema).parse(args)
@@ -298,7 +307,7 @@ export class Board {
     },
     {
       name: 'add_comment', kinds: ['orchestrator', 'worker', 'gate'],
-      description: 'Leave a note on any task for the member who works on it. It does not change the status.',
+      description: 'Leave a note on any task for the member who works on it. It does not change the status, and a member who works now can miss it.',
       schema: { task: z.string(), text: z.string().min(1) },
       handle: (a, { task, text }) => {
         this.store.addEvent(this.find(a, task).id, this.actorName(a), 'comment', text)
@@ -415,8 +424,8 @@ export class Board {
       },
       handle: (a, args) => {
         const task = this.find(a, args.task)
-        if (!['todo', 'blocked', 'needs_discussion', 'rejected'].includes(task.status))
-          throw new BoardError(`${label(task)} is "${task.status}" and cannot change now.`)
+        if (!['todo', 'blocked', 'needs_discussion', 'rejected'].includes(task.status) && !task.held)
+          throw new BoardError(`${label(task)} is "${task.status}" and cannot change now. If it runs, call stop_task first.`)
         const roleId = args.role ?? task.roleId
         const gates = args.gates ?? task.gates
         this.checkRoles(roleId, gates)
@@ -436,10 +445,51 @@ export class Board {
       schema: { task: z.string(), reason: z.string().min(1) },
       handle: (a, { task: ref, reason }) => {
         const task = this.find(a, ref)
-        if (['in_progress', 'in_review', 'signoff', 'done'].includes(task.status)) throw new BoardError(`${label(task)} is "${task.status}" and cannot be cancelled.`)
+        if (['in_progress', 'in_review', 'signoff', 'done'].includes(task.status) && !task.held) throw new BoardError(`${label(task)} is "${task.status}" and cannot be cancelled. If it runs, call stop_task first.`)
         this.store.addEvent(task.id, this.actorName(a), 'system', `Cancelled: ${reason}`)
-        this.store.updateTask(task.id, { status: 'cancelled' })
+        this.store.updateTask(task.id, { status: 'cancelled', held: false })
         return `${label(task)} cancelled.`
+      }
+    },
+    {
+      name: 'instruct_member', kinds: ['orchestrator'],
+      description: 'Interrupt the member who works on a task and give it a new instruction. It continues at once in the same session. Commands that it runs in the background end.',
+      schema: { task: z.string(), instruction: z.string().min(1).describe('Complete, because the member does not see the chat. Say what to leave out, too.') },
+      handle: (a, { task: ref, instruction }) => {
+        const task = this.find(a, ref)
+        if (!['in_progress', 'in_review', 'rejected'].includes(task.status))
+          throw new BoardError(`Nobody works on ${label(task)}, because it is "${task.status}". Use update_task, answer_question, unblock_task, or reopen_task.`)
+        this.store.addEvent(task.id, this.actorName(a), 'answer', instruction)
+        this.store.updateTask(task.id, {
+          pendingNote: [task.pendingNote, `New instruction from the orchestrator. It comes before everything that you were told earlier:\n${instruction}`].filter(Boolean).join('\n\n')
+        })
+        if (!task.held) this.interrupt(task.id)
+        return `The member of ${label(task)} gets this as its next message${task.held ? ' after resume_task' : ''}.`
+      }
+    },
+    {
+      name: 'stop_task', kinds: ['orchestrator'],
+      description: 'Stop a task that has started, while the others go on. It stays stopped until resume_task. A stopped task can be changed or cancelled.',
+      schema: { task: z.string(), reason: z.string().min(1) },
+      handle: (a, { task: ref, reason }) => {
+        const task = this.find(a, ref)
+        if (!isStarted(task) || task.held) throw new BoardError(`${label(task)} is "${task.status}"${task.held ? ' and already stopped' : ' and does not run'}.`)
+        this.store.addEvent(task.id, this.actorName(a), 'system', `Stopped this task: ${reason}`)
+        this.store.updateTask(task.id, { held: true })
+        this.interrupt(task.id)
+        return `${label(task)} stopped.`
+      }
+    },
+    {
+      name: 'resume_task', kinds: ['orchestrator'],
+      description: 'Let a stopped task go on.',
+      schema: { task: z.string() },
+      handle: (a, { task: ref }) => {
+        const task = this.find(a, ref)
+        if (!task.held) throw new BoardError(`${label(task)} is not stopped.`)
+        this.store.addEvent(task.id, this.actorName(a), 'system', 'Resumed this task.')
+        this.store.updateTask(task.id, { held: false })
+        return `${label(task)} continues.`
       }
     },
     {
@@ -501,7 +551,7 @@ export class Board {
       schema: {
         summary: z.string().min(1).describe('What you did and which decisions you made'),
         files: z.array(z.string()).describe('Files that you created or changed'),
-        verification: z.string().min(1).describe('Commands that you ran and their results, or why you ran none'),
+        verification: z.string().min(1).describe('What you tried and its result, and what you did not test'),
         open_points: z.string().describe('Known gaps and hints for the next member. Empty if none.')
       },
       handle: (a, args) => {

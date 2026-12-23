@@ -6,10 +6,16 @@ export interface Limits {
   /** Longest silence while a tool call runs, because a build or a test suite reports nothing until its end. */
   tool: number
   tick: number
+  /** Longest wait for a background command of a member after its turn. */
+  wait: number
+  /** How long an agent has to go on by itself after its command ended. */
+  wake: number
+  /** Time between two looks at the background commands. */
+  sweep: number
 }
 
 const MINUTE = 60_000
-export const LIMITS: Limits = { silence: 10 * MINUTE, tool: 30 * MINUTE, tick: 5000 }
+export const LIMITS: Limits = { silence: 10 * MINUTE, tool: 30 * MINUTE, tick: 5000, wait: 60 * MINUTE, wake: 14_000, sweep: 2000 }
 
 /** Notices an agent that is alive but no longer does anything. */
 export class Watchdog {
@@ -28,6 +34,11 @@ export class Watchdog {
     const call = update as unknown as ToolCallInfo
     if (call.status === 'completed' || call.status === 'failed') this.tools.delete(call.toolCallId)
     else this.tools.set(call.toolCallId, toolTitle(call) ?? this.tools.get(call.toolCallId) ?? 'A tool')
+  }
+
+  /** The tool call that runs now. */
+  get tool(): string | undefined {
+    return [...this.tools.values()].at(-1)
   }
 
   /** The user can take any time to answer. */
@@ -51,7 +62,7 @@ export class Watchdog {
       timer = setInterval(() => {
         if (this.questions) return
         this.silent += this.limits.tick
-        const tool = [...this.tools.values()].at(-1)
+        const { tool } = this
         if (tool === undefined && this.silent >= 2 * this.limits.tick) onQuiet?.()
         const limit = tool === undefined ? this.limits.silence : this.limits.tool
         if (this.silent < limit) return

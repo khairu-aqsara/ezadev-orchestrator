@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import {
   BadgeCheck, CircleCheckBig, CircleDashed, CirclePause, CirclePlay, Compass, DatabaseZap, FilePen, FileSearch, FlaskConical, Hammer,
   LayoutDashboard, Hourglass, type LucideIcon, NotebookPen, Plug, ScanEye, Search, ShieldCheck, SquareTerminal, Undo2, UserCheck, Waypoints
 } from 'lucide-react'
-import type { Agent, Phase, Role, Run, Usage } from '../../shared/types.ts'
+import type { ActiveRun, Agent, BackgroundCommand, Phase, Role, Run, Usage } from '../../shared/types.ts'
 import claude from './agents/claude.svg'
 import commandcode from './agents/commandcode.png'
 import opencode from './agents/opencode.svg'
@@ -83,6 +83,35 @@ export function Elapsed({ since }: { since: string }) {
   }, [])
   const seconds = Math.max(0, Math.floor((now - Date.parse(since)) / 1000))
   return <time className="elapsed">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</time>
+}
+
+/** Commands that an agent left running. */
+export function BackgroundCommands({ commands, note, children }: { commands: BackgroundCommand[]; note?: string; children?: ReactNode }) {
+  if (!commands.length) return null
+  return (
+    <section className="background" aria-label="Running in the background">
+      <div>
+        <p>{commands.length} {commands.length === 1 ? 'command runs' : 'commands run'} in the background{note && `. ${note}`}</p>
+        {commands.map((c) => <p key={c.startedAt + c.title} className="job"><SquareTerminal size={13} /><code className="ellipsis" title={c.title}>{c.title}</code><Elapsed since={c.startedAt} /></p>)}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** For a card: what the member left running, and whether it waits for that. */
+export function CardCommands({ run }: { run: ActiveRun }) {
+  const { background, waiting } = run
+  if (!background.length && !waiting) return null
+  return (
+    <span className={`live card-commands ${waiting ? 'waiting' : ''}`}>
+      <span className="state">
+        {waiting ? <Hourglass size={13} /> : <SquareTerminal size={13} />}
+        <span>{!background.length ? 'Command ended' : waiting ? 'Waiting' : 'Background'}</span>{background[0] && <Elapsed since={background[0].startedAt} />}
+      </span>
+      {background.map((c) => <code key={c.startedAt + c.title} title={c.title}>{c.title}</code>)}
+    </span>
+  )
 }
 
 export function Mark({ size = 26 }: { size?: number }) {

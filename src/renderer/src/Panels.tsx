@@ -1,15 +1,15 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, Ban, Check, ChevronRight, CircleCheck, CircleX, ClipboardList, FileDiff, Gauge, Info, LoaderCircle, type LucideIcon, MessageCircleQuestion, MessageSquare,
+  Activity, Ban, Check, ChevronRight, CircleCheck, CircleX, ClipboardList, FileDiff, Gauge, Hourglass, Info, LoaderCircle, type LucideIcon, MessageCircleQuestion, MessageSquare,
   PackageCheck, Reply, ThumbsUp, Undo2, X
 } from 'lucide-react'
 import type { Agent, DocumentKind, Role, Run, RunItem, Snapshot, Task, TaskDetail, TaskEvent, UsageRow } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { Changes } from './Changes.tsx'
-import { Track } from './BoardPane.tsx'
+import { TaskSwitch, Track } from './BoardPane.tsx'
 import { DOCUMENTS } from './Chat.tsx'
 import { Markdown } from './Markdown.tsx'
-import { Elapsed, money, newTokens, RoleAvatar, RunAgent, short, ToolIcon } from './visuals.tsx'
+import { BackgroundCommands, Elapsed, money, newTokens, RoleAvatar, RunAgent, short, ToolIcon } from './visuals.tsx'
 
 const EVENTS: Record<TaskEvent['type'], { verb: string; icon: LucideIcon }> = {
   comment: { verb: 'commented', icon: MessageSquare }, handover: { verb: 'handed over', icon: PackageCheck },
@@ -130,9 +130,15 @@ export function TaskPanel({ taskId, snapshot, roles, agents, attempt, onSignOff,
   if (!detail) return null
   const { task, events, runs } = detail
   const show = (next: typeof tab): void => { atEnd.current = true; setTab(next) }
+  const active = snapshot.activeRuns.find((r) => r.taskId === task.id)
   const head = (
     <>
-      <Track task={task} roles={roles} running={runs.at(-1)?.status === 'running'} named />
+      <div className="track-row">
+        <Track task={task} roles={roles} running={runs.at(-1)?.status === 'running' && !active?.waiting} named />
+        {task.held && !active && <span className="muted">This task is stopped.</span>}
+        <TaskSwitch task={task} run={active} attempt={attempt} named />
+      </div>
+      <BackgroundCommands commands={active?.background ?? []} note={active?.waiting ? 'The agent waits until the end.' : 'The agent works on something else.'} />
       {task.status === 'signoff' && (
         <div className="signoff-bar">
           <p><strong>Waits for your sign-off</strong></p>
@@ -152,7 +158,7 @@ export function TaskPanel({ taskId, snapshot, roles, agents, attempt, onSignOff,
       {/* A run that the user opens or closes changes the height without a scroll. */}
       <div key={tab} className="panel-body" ref={body} onScroll={measure} onClick={() => requestAnimationFrame(measure)}>
       {tab === 'activity' ? (
-        runs.length ? runs.map((r, i) => <RunView key={r.id} run={r} roles={roles} agents={agents} open={i === runs.length - 1} />)
+        runs.length ? runs.map((r, i) => <RunView key={r.id} run={r} roles={roles} agents={agents} waiting={active?.id === r.id && active.waiting} open={i === runs.length - 1} />)
           : <p className="muted">Nobody has worked on this task yet.</p>
       ) : tab === 'changes' ? <Changes snapshot={snapshot} task={task} attempt={attempt} /> : (
         <>
@@ -184,19 +190,19 @@ export function TaskPanel({ taskId, snapshot, roles, agents, attempt, onSignOff,
   )
 }
 
-function RunView({ run, roles, agents, open }: { run: Run & { items: RunItem[] }; roles: Role[]; agents: Agent[]; open: boolean }) {
+function RunView({ run, roles, agents, waiting, open }: { run: Run & { items: RunItem[] }; roles: Role[]; agents: Agent[]; waiting: boolean; open: boolean }) {
   const role = roles.find((r) => r.id === run.roleId)
-  const State = RUN_STATES[run.status]
+  const State = waiting ? { name: 'Waiting', icon: Hourglass } : RUN_STATES[run.status]
   return (
     <details className="run" open={open}>
       <summary>
         <ChevronRight size={14} className="chevron" />
-        <RoleAvatar role={role} size={30} busy={run.status === 'running'} />
+        <RoleAvatar role={role} size={30} busy={run.status === 'running' && !waiting} />
         <span className="run-who">
           <span><strong>{role?.name ?? (run.purpose === 'check' ? 'Checks' : run.roleId)}</strong> {PURPOSES[run.purpose]}</span>
           <RunAgent run={run} agents={agents} />
         </span>
-        <span className={`run-state ${run.status}`}><State.icon size={14} />{State.name}{run.status === 'running' ? <Elapsed since={run.startedAt} /> : <time>{time(run.startedAt)}</time>}</span>
+        <span className={`run-state ${waiting ? 'waiting' : run.status}`}><State.icon size={14} />{State.name}{run.status === 'running' ? <Elapsed since={run.startedAt} /> : <time>{time(run.startedAt)}</time>}</span>
         {run.tokens > 0 && <span className="run-tokens" title={`${short(run.cachedTokens)} more from the cache, ${short(run.outputTokens)} written`}>{short(newTokens(run))} tokens</span>}
       </summary>
       {run.items.map((item, i) => (

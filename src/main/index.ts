@@ -13,7 +13,7 @@ import { type Attention, Engine } from './engine.ts'
 import { installedFonts } from './fonts.ts'
 import { BoardServer } from './mcp.ts'
 import { decide } from './policy.ts'
-import { DEFAULT_ROLES } from './team.ts'
+import { DEFAULT_ROLES, renewed } from './team.ts'
 import { Terminals } from './terminals.ts'
 
 // Lets a test run use its own data folder.
@@ -133,9 +133,11 @@ async function start(): Promise<void> {
   if (store.roles().length === 0)
     for (const role of DEFAULT_ROLES)
       store.saveRole({ ...role, agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, extra: [], backup: null })
+  for (const role of store.roles().map(renewed)) if (role) store.saveRole(role)
 
   const approvals = new Map<string, Approval & { answer(allow: boolean): void }>()
   engine = new Engine(store, board, agents, changes, {
+    stopped: (taskId) => dropApprovals((a) => a.taskId === taskId),
     changed,
     check: (command, cwd, signal) => runCheck(command, cwd, clean(env), signal),
     attention: (id, attention) => notify(id, store.conversation(id)?.title ?? '', attention),
@@ -205,7 +207,7 @@ async function start(): Promise<void> {
       if (!conversation) throw new Error('This conversation does not exist.')
       viewed = id
       return {
-        conversation, messages: store.messages(id), tasks: store.tasks(id), activeRuns: store.activeRuns(id),
+        conversation, messages: store.messages(id), tasks: store.tasks(id), activeRuns: store.activeRuns(id).map((r) => ({ ...r, ...engineRef.commandsOf(r.taskId) })),
         approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, ...a }) => a),
         documents: board.documents(id), usage: store.usage(id), backup: engineRef.backupIn(id), background: engineRef.backgroundOf(id)
       }
@@ -240,10 +242,7 @@ async function start(): Promise<void> {
     },
     stopBackground: async (id) => engineRef.stopBackground(id),
     startWork: async (id) => engineRef.startWork(id),
-    async pauseWork(id) {
-      engineRef.pauseWork(id)
-      dropApprovals((a) => a.conversationId === id && a.taskId !== null)
-    },
+    pauseWork: async (id) => engineRef.pauseWork(id),
     async resolveApproval(id, allow) {
       const approval = approvals.get(id)
       if (!approval) return
@@ -281,6 +280,8 @@ async function start(): Promise<void> {
     },
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
     signOff: async (id) => engineRef.signOff(id),
+    stopTask: async (id) => engineRef.stopTask(id),
+    resumeTask: async (id) => engineRef.resumeTask(id),
     undoTask: (id) => engineRef.undoTask(id),
     gitInfo: (projectId) => changes.info(projectPath(projectId)),
     startTerminal: async (projectId, cols, rows) => terminals.start(projectId, projectPath(projectId), cols, rows),

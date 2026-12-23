@@ -259,6 +259,12 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .meta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; }
 .live { display: flex; gap: 7px; align-items: center; margin: 2px -12px -11px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; min-width: 0; color: var(--muted); }
 .live .shimmer { flex: 1; --behind: var(--raised); }
+.card-slot { position: relative; flex: none; min-width: 0; } .card-slot > .card { width: 100%; }
+.task-switch { position: absolute; top: 7px; right: 7px; } button.task-switch { width: 24px; height: 24px; background: color-mix(in srgb, var(--ink) 7%, transparent); } .card-slot:has(.task-switch) .card-top { padding-right: 24px; } .card-slot:has(span.task-switch) .card-top { padding-right: 58px; }
+.track-row { display: flex; align-items: center; gap: 12px; min-height: 30px; } .track-row > .track { flex: 1; }
+.live + .live { margin-top: 3px; } .live .ellipsis { flex: 1; }
+.card-commands { flex-direction: column; align-items: stretch; gap: 4px; } .card-commands .state { display: flex; align-items: center; gap: 7px; } .card-commands .state time { margin-left: auto; } .card-commands.waiting .state { color: var(--violet); font-weight: 550; }
+.card-commands code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--ink); font-size: 11px; }
 .track { display: flex; }
 .stop { position: relative; display: flex; align-items: center; }
 .stop + .stop::before { content: ''; width: 9px; height: 2px; background: var(--line); }
@@ -272,7 +278,7 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .panel { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--surface); animation: slide .2s ease-out; }
 @keyframes slide { from { opacity: 0; transform: translateX(18px); } }
 .panel .bar h1 { flex: 1; }
-.panel-head { flex: none; padding: 20px 24px 14px; border-bottom: 1px solid var(--line); } .panel-head .tabs { margin-bottom: 0; }
+.panel-head { flex: none; padding: 20px 24px 14px; border-bottom: 1px solid var(--line); } .panel-head .tabs { margin-bottom: 0; } .panel-head .background { margin-top: 14px; }
 /* A panel is wider than the chat, so its text is one step larger. */
 :is(.panel-head, .panel-body) { --small: calc(var(--chat-size) - 1px); }
 .panel-body { flex: 1; overflow-y: auto; padding: 20px 24px 48px; user-select: text; font-size: calc(var(--chat-size) + 1px); line-height: 1.6; }
@@ -347,7 +353,7 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
   .totals { grid-template-columns: repeat(3, 1fr); } .totals .main { grid-column: 1 / -1; } .totals > div:not(.main) { padding: 12px; } .legend h3 { flex-basis: 100%; }
   .usage li { grid-template-columns: 38px minmax(0, 1fr); } .usage .measure { grid-column: 2; margin-left: -8px; }
 }
-.run-state.finished svg { color: var(--green); } .run-state.failed { color: var(--red); } .run-state.running { color: var(--blue); } .run-state.running svg { animation: spin 1.1s linear infinite; }
+.run-state.finished svg { color: var(--green); } .run-state.failed { color: var(--red); } .run-state.running { color: var(--blue); } .run-state.waiting { color: var(--violet); } .run-state.running svg { animation: spin 1.1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tool { display: flex; gap: 9px; margin: 4px 0; padding: 6px 10px; border-radius: 9px; background: var(--well); color: var(--muted); overflow: hidden; max-height: 96px; }
 .tool svg { margin-top: 2px; } .tool code { color: var(--ink); overflow-wrap: anywhere; min-width: 0; } .tool.failed, .tool.failed code { color: var(--red); }
