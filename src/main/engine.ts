@@ -11,6 +11,8 @@ export interface AgentHandle {
   sessionId: string
   /** False when the agent could not continue the old session and started an empty one. */
   resumed: boolean
+  /** Name of the model in use. Empty when the agent does not tell. */
+  model: string
   prompt(text: string, files?: Attachment[]): Promise<string>
   cancel(): void
   close(): void
@@ -293,6 +295,8 @@ export class Engine {
       onPermission: async (call) => (review || this.claim(task.id, active, call, cwd)) && watchdog.question(this.hooks.permission(role, actor, cwd, call))
     })
     active.handle = handle
+    if (handle.model) this.store.setRunModel(runId, handle.model)
+    this.hooks.changed(task.conversationId)
     await recorded
     if (active.stopped) return
     if (!review) this.store.updateTask(task.id, { sessionId: handle.sessionId, sessionAgent: role.agentId })
@@ -372,6 +376,7 @@ export class Engine {
         this.store.updateConversation(conversationId, { sessionId: session.handle.sessionId, sessionAgent: role.agentId })
         if (!session.handle.resumed) prompt = this.introduction(conversationId, inbox) + news
       }
+      if (session.handle.model) this.store.setRunModel(session.runId, session.handle.model)
       await recorded
       if (session.failure !== null)
         prompt = `<last_turn>\nThe app stopped your last turn: ${session.failure}\nThe message below is the same one. Call get_board and check what is already done before you repeat anything.\n</last_turn>\n\n${prompt}`

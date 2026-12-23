@@ -3,7 +3,10 @@ import {
   BadgeCheck, CircleCheckBig, CircleDashed, CirclePause, CirclePlay, Compass, DatabaseZap, FilePen, FileSearch, FlaskConical, Hammer,
   LayoutDashboard, Hourglass, type LucideIcon, NotebookPen, Plug, ScanEye, Search, ShieldCheck, SquareTerminal, Undo2, Waypoints
 } from 'lucide-react'
-import type { Agent, Phase, Role } from '../../shared/types.ts'
+import type { Agent, Phase, Role, Run } from '../../shared/types.ts'
+import claude from './agents/claude.svg'
+import commandcode from './agents/commandcode.png'
+import opencode from './agents/opencode.svg'
 
 const ROLE_LOOK: Record<string, [LucideIcon, string]> = {
   orchestrator: [Waypoints, 'teal'], analyst: [FileSearch, 'violet'], architect: [Compass, 'blue'], database: [DatabaseZap, 'orange'],
@@ -30,9 +33,19 @@ export function RoleAvatar({ role, size = 28, busy = false }: { role: Role | und
 
 export const hueOf = (role: Role | undefined): string => `hue-${look(role)[1]}`
 
-const AGENT_MARKS: Record<Agent['kind'], string> = { claude: 'C', opencode: 'O', cmd: '⌘' }
+const AGENT_ICONS: Record<Agent['kind'], string> = { claude, opencode, cmd: commandcode }
 export function AgentMark({ agent }: { agent: Agent | undefined }) {
-  return <span className={`agent-mark ${agent?.kind ?? 'none'}`} aria-hidden>{agent ? AGENT_MARKS[agent.kind] : '?'}</span>
+  return agent ? <img className={`agent-mark ${agent.kind}`} src={AGENT_ICONS[agent.kind]} alt="" /> : <span className="agent-mark" aria-hidden>?</span>
+}
+
+/** Which agent and model do a run. */
+export function RunAgent({ run, agents }: { run: Run; agents: Agent[] }) {
+  return (
+    <span className="run-agent" title={`${run.agentLabel}${run.model && `, ${run.model}`}`}>
+      {run.purpose !== 'check' && <AgentMark agent={agents.find((a) => a.label === run.agentLabel)} />}
+      {run.model && <strong>{run.model}</strong>}<span className="ellipsis">{run.agentLabel}</span>
+    </span>
+  )
 }
 
 export const PHASES: Record<Phase, { name: string; icon: LucideIcon }> = {

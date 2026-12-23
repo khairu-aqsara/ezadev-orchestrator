@@ -282,6 +282,11 @@ export class Store {
     )
   }
 
+  /** Replaces the choice of the user with what the agent reports. */
+  setRunModel(id: number, model: string): void {
+    this.run('UPDATE runs SET model = ? WHERE id = ?', model, id)
+  }
+
   endRun(id: number, status: Run['status'], error: string | null = null): void {
     this.run('UPDATE runs SET status = ?, error = ?, endedAt = ? WHERE id = ?', status, error, now(), id)
   }

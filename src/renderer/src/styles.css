@@ -66,7 +66,11 @@ button.icon:hover { color: var(--ink); background: color-mix(in srgb, var(--ink)
 @keyframes shimmer { to { background-position: -50% 0; } }
 .elapsed { color: var(--muted); font-size: 11px; }
 .agent-mark { flex: none; display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 5px; font-size: 10.5px; font-weight: 700; line-height: 1; color: #fff; background: var(--gray); }
-.agent-mark.claude { background: #c8623d; } .agent-mark.opencode { background: #3c4a4d; } .agent-mark.cmd { background: #3c63d6; }
+img.agent-mark { background: none; object-fit: contain; }
+/* The dark logos need an edge on a dark surface. */
+.agent-mark.opencode, .agent-mark.cmd { box-shadow: 0 0 0 1px color-mix(in srgb, #fff 22%, transparent); }
+.run-agent { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11.5px; }
+.run-agent strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); } .run-agent > .ellipsis { flex: 0 100 auto; min-width: 0; }
 
 .app { display: grid; grid-template-columns: 240px minmax(0, 1fr); height: 100%; background: var(--side); transition: grid-template-columns .22s ease-out; }
 .app.no-sidebar { grid-template-columns: 0 minmax(0, 1fr); }
@@ -273,7 +277,10 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .run[open] { padding-bottom: 12px; }
 .run summary { gap: 10px; padding: 10px 0; }
 .run-who { flex: 1; min-width: 0; display: grid; line-height: 1.35; }
-.run-who small { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; } .run-who .agent-mark { width: 14px; height: 14px; font-size: 9px; border-radius: 4px; }
+/* A column is narrow, so the full model name gets its own line. */
+.card .run-agent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; line-height: 1.35; } .card .run-agent .agent-mark { grid-row: span 2; width: 20px; height: 20px; border-radius: 5px; }
+.card .run-agent strong { white-space: normal; overflow-wrap: anywhere; } .card .run-agent > .ellipsis { grid-column: 2; }
+.run-agent .agent-mark { width: 15px; height: 15px; font-size: 9px; border-radius: 4px; }
 .run-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
 .run-state.finished svg { color: var(--green); } .run-state.failed { color: var(--red); } .run-state.running { color: var(--blue); } .run-state.running svg { animation: spin 1.1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

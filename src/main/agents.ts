@@ -55,8 +55,8 @@ export function findAgents(env: Env, home = homedir()): Agent[] {
   return found
 }
 
-const listed = (option: ConfigOption | undefined): Choice[] =>
-  (option?.options ?? []).flatMap((o) => (o.options ? o.options : o.value !== undefined ? [{ value: o.value, name: o.name }] : []))
+const listed = (option: ConfigOption | undefined): (Choice & { description?: string })[] =>
+  (option?.options ?? []).flatMap((o) => (o.options ? o.options : o.value !== undefined ? [{ value: o.value, name: o.name, description: o.description }] : []))
 const offers = (option: ConfigOption | undefined, value: string): boolean => listed(option).some((c) => c.value === value)
 
 const flatten = (option: ConfigOption | undefined): Choice[] =>
@@ -66,6 +66,13 @@ const flatten = (option: ConfigOption | undefined): Choice[] =>
 
 const byCategory = (info: SessionInfo, category: string): ConfigOption | undefined =>
   info.configOptions?.find((o) => o.category === category)
+
+/** The name of the model that a session really uses, also when the user left the choice to the agent. */
+export function modelName(option: ConfigOption | undefined): string {
+  const current = listed(option).find((c) => c.value === option?.currentValue)
+  // Claude calls its own choice "Default" and names the model in the description.
+  return (current?.value === 'default' && current.description) || current?.name || option?.currentValue || ''
+}
 
 export class LocalAgents implements AgentRunner {
   readonly agents: Agent[]
@@ -178,7 +185,7 @@ export class LocalAgents implements AgentRunner {
 
       let preamble = agent.kind === 'claude' || resumed ? '' : `<role_instructions>\n${role}\n</role_instructions>\n\n`
       return {
-        sessionId, resumed, close,
+        sessionId, resumed, close, model: modelName(byCategory(info, 'model')),
         prompt: (text, files) => {
           const full = preamble + text
           preamble = ''
@@ -198,5 +205,6 @@ export class LocalAgents implements AgentRunner {
     const { configOptions } = await connection.setConfigOption(info.sessionId, option.id, value)
     // The list of efforts depends on the model.
     if (configOptions) info.configOptions = configOptions
+    else option.currentValue = value
   }
 }

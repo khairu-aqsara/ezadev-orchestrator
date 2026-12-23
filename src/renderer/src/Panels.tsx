@@ -9,7 +9,7 @@ import { Changes } from './Changes.tsx'
 import { Track } from './BoardPane.tsx'
 import { DOCUMENTS } from './Chat.tsx'
 import { Markdown } from './Markdown.tsx'
-import { AgentMark, Elapsed, RoleAvatar, ToolIcon } from './visuals.tsx'
+import { Elapsed, RoleAvatar, RunAgent, ToolIcon } from './visuals.tsx'
 
 const EVENTS: Record<TaskEvent['type'], { verb: string; icon: LucideIcon }> = {
   comment: { verb: 'commented', icon: MessageSquare }, handover: { verb: 'handed over', icon: PackageCheck },
@@ -109,7 +109,7 @@ function RunView({ run, roles, agents, open }: { run: Run & { items: RunItem[] }
         <RoleAvatar role={role} size={30} busy={run.status === 'running'} />
         <span className="run-who">
           <span><strong>{role?.name ?? (run.purpose === 'check' ? 'Checks' : run.roleId)}</strong> {PURPOSES[run.purpose]}</span>
-          <small>{run.purpose !== 'check' && <AgentMark agent={agents.find((a) => a.label === run.agentLabel)} />}{run.agentLabel}{run.model && ` · ${run.model}`}</small>
+          <RunAgent run={run} agents={agents} />
         </span>
         <span className={`run-state ${run.status}`}><State.icon size={14} />{State.name}{run.status === 'running' ? <Elapsed since={run.startedAt} /> : <time>{time(run.startedAt)}</time>}</span>
       </summary>

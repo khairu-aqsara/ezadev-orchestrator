@@ -4,7 +4,7 @@ import type { Agent, Role, Snapshot, Task, TaskStatus } from '../../shared/types
 import { api } from './api.ts'
 import type { Panel } from './App.tsx'
 import { ChangesPanel, DocumentPanel, TaskPanel } from './Panels.tsx'
-import { COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, ToolIcon } from './visuals.tsx'
+import { COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, RunAgent, ToolIcon } from './visuals.tsx'
 
 const COLUMNS: { name: string; tone: string; statuses: TaskStatus[]; optional?: boolean }[] = [
   { name: 'Todo', tone: 'todo', statuses: ['todo'] },
@@ -63,7 +63,7 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
                 <section key={column.name} className={`column ${column.tone} ${items.length ? '' : 'vacant'}`}>
                   <h2><Icon size={15} /><span>{column.name}</span>{items.length > 0 && <span className="count">{items.length}</span>}</h2>
                   <div className="cards">
-                    {items.map((t) => <Card key={t.id} task={t} snapshot={snapshot} roles={roles} onOpen={() => onPanel({ type: 'task', id: t.id })} />)}
+                    {items.map((t) => <Card key={t.id} task={t} snapshot={snapshot} roles={roles} agents={agents} onOpen={() => onPanel({ type: 'task', id: t.id })} />)}
                   </div>
                 </section>
               )
@@ -102,7 +102,7 @@ function TeamStrip({ snapshot, roles, onPanel }: Pick<Props, 'snapshot' | 'roles
   )
 }
 
-function Card({ task, snapshot, roles, onOpen }: { task: Task; snapshot: Snapshot; roles: Role[]; onOpen(): void }) {
+function Card({ task, snapshot, roles, agents, onOpen }: { task: Task; snapshot: Snapshot; roles: Role[]; agents: Agent[]; onOpen(): void }) {
   const run = snapshot.activeRuns.find((r) => r.taskId === task.id)
   const waitsFor = task.status === 'todo'
     ? snapshot.tasks.filter((t) => task.dependsOn.includes(t.seq) && t.status !== 'done' && t.status !== 'cancelled') : []
@@ -121,6 +121,7 @@ function Card({ task, snapshot, roles, onOpen }: { task: Task; snapshot: Snapsho
         {task.status === 'blocked' && <span className="tag rejected"><OctagonAlert size={11} />Blocked</span>}
       </span>
       <span className="card-title">{task.title}</span>
+      {run && run.purpose !== 'check' && <RunAgent run={run} agents={agents} />}
       <span className="card-foot">
         <Track task={task} roles={roles} running={!!run} />
         {waitsFor.length > 0

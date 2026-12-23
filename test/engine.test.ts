@@ -29,7 +29,7 @@ const runner: AgentRunner = {
     if (failOpen === o.role.id) throw new Error('no login')
     const call = (tool: string, args: object = {}): string => board.call(o.actor as Actor, tool, args).text
     return {
-      sessionId: o.sessionId ?? `s${opened.length}`, resumed: o.sessionId !== null, cancel() {}, close() {},
+      sessionId: o.sessionId ?? `s${opened.length}`, resumed: o.sessionId !== null, model: 'Real Model 1', cancel() {}, close() {},
       async prompt(text, shown = []) {
         files.push(...shown.map((i) => i.path))
         const turn = script[o.role.id]?.shift()
@@ -84,6 +84,7 @@ test('work goes through review to done, and the orchestrator closes the request'
   await vi.waitFor(() => expect(closing).toContain('All tasks are finished'))
   expect(statuses()).toEqual(['done'])
   expect(phase()).toBe('finished')
+  expect(store.taskRuns(store.tasks(conversation)[0].id).map((r) => r.model)).toEqual(['Real Model 1', 'Real Model 1'])
   await vi.waitFor(() => expect(calls).toEqual(['The plan is ready', 'The orchestrator replied', 'The work is finished']))
 })
 

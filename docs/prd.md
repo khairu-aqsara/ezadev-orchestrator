@@ -9,7 +9,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 3. The orchestrator clarifies the request, writes a PRD and a tech spec, and creates the tasks. Work starts only after the user approves.
 4. A gate (reviewer, tester) approves or rejects a task. A rejected task returns to its assignee with the reasons.
 5. Members can be different agents and still share context through the board.
-6. The user follows each member live, and cannot chat with members.
+6. The user follows each member live, sees which agent and model do each run, and cannot chat with members.
 7. Each agent keeps its own default system prompt and CLAUDE.md or AGENTS.md.
 8. Tasks that change different files run at the same time. The user sets the highest number.
 9. The user hides the sidebar, and sets the team, the fonts, and the chat text size in a settings window. The window also shows the version, the author, and a short description of the app.
