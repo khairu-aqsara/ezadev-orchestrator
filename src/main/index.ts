@@ -123,7 +123,8 @@ async function start(): Promise<void> {
   void changes.recover()
   const attachments = new Attachments(join(data, 'attachments'))
   const agents = new LocalAgents({
-    env, boardServer, probeDir: join(data, 'probe'),
+    env, boardServer, probeDir: join(data, 'probe'), settings: () => store.settings(),
+    pluginPath: join(app.getAppPath(), 'resources/opencode-plugin'),
     adapterPath: join(app.getAppPath(), 'node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js')
   })
   if (store.roles().length === 0)
@@ -266,6 +267,7 @@ async function start(): Promise<void> {
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
     settings: async () => store.settings(),
     fonts: installedFonts,
+    tools: () => agents.tools(),
     async saveSettings(settings) {
       store.saveSettings(settings)
       settingsChanged()

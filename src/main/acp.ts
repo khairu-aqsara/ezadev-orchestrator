@@ -54,7 +54,7 @@ export interface SessionInfo {
 
 export interface SessionParams {
   cwd: string
-  mcpServers: { type: 'http'; name: string; url: string; headers: [] }[]
+  mcpServers: ({ type: 'http'; name: string; url: string; headers: [] } | { name: string; command: string; args: string[]; env: [] })[]
   [key: string]: unknown
 }
 

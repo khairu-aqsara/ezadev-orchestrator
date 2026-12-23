@@ -347,6 +347,11 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .setting + .setting { border-top: 1px solid var(--line); }
 .setting > span:first-child { flex: 1; min-width: 0; } .setting strong { font-weight: 600; } .setting small { display: block; color: var(--muted); font-size: 12px; }
 .setting .picker { flex: none; width: 250px; margin: 0; }
+.tool-setting { align-items: flex-start; } .tool-setting small + small { margin-top: 6px; } .tool-setting .missing { color: var(--red); }
+.install { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .install code { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 7px; background: var(--well); font-size: 11.5px; overflow-wrap: anywhere; user-select: text; }
+.switch { flex: none; appearance: none; width: 38px; height: 22px; margin: 2px 0 0; border-radius: 11px; background: color-mix(in srgb, var(--ink) 22%, transparent); transition: background .15s; }
+.switch::before { content: ''; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: translate .15s; }
+.switch:checked { background: var(--accent); } .switch:checked::before { translate: 16px 0; } .switch:disabled { opacity: .45; }
 .checks { margin-top: 18px; } .checks .setting-note { padding-top: 14px; }
 .checks textarea { flex: none; width: 340px; resize: vertical; padding: 8px 11px; font-family: var(--code-font); font-size: 12px; line-height: 1.5; border: 1px solid var(--line); border-radius: 9px; background: var(--board); }
 .setting-note { padding: 0 16px 14px; max-width: 580px; color: var(--muted); }

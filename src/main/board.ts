@@ -2,9 +2,10 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { isStarted } from '../shared/scope.ts'
-import type { Conversation, DocumentKind, Role, Task } from '../shared/types.ts'
+import type { CodeIndex, Conversation, DocumentKind, Role, Task } from '../shared/types.ts'
 import type { CheckResult } from './checks.ts'
 import type { Store } from './db.ts'
+import { searchesCode, type ToolUse, usesCodeGraph } from './guard.ts'
 import { isRiskyCommand } from './policy.ts'
 
 export interface Actor {
@@ -13,6 +14,7 @@ export interface Actor {
   kind: Role['kind']
   /** The task that a worker or a gate is on. */
   taskId: number | null
+  usedCodeGraph?: boolean
 }
 
 export interface BoardTool {
@@ -44,6 +46,26 @@ export class Board {
 
   beginOrchestratorTurn(conversationId: number, hasUserMessage: boolean): void {
     if (hasUserMessage) this.unseenPlans.delete(conversationId)
+  }
+
+  codeIndex(conversationId: number): CodeIndex {
+    if (!this.store.settings().codegraph) return 'off'
+    const { path, skipIndex } = this.store.projectOf(conversationId)
+    if (existsSync(join(path, '.codegraph'))) return 'ready'
+    return skipIndex ? 'off' : 'missing'
+  }
+
+  /** Judges a tool call before it runs. Returns the reason when the agent must do something else first. */
+  guard(actor: Actor, use: ToolUse): string | null {
+    if (usesCodeGraph(use)) actor.usedCodeGraph = true
+    if (actor.usedCodeGraph || !searchesCode(use) || this.codeIndex(actor.conversationId) !== 'ready') return null
+    return 'The user requires CodeGraph in this project. First call codegraph_explore on the MCP server "codegraph" with symbol or file names. If you do not have that server, run: codegraph explore "<names>". After that call, this tool works too.'
+  }
+
+  /** The last check, because not every agent lets the app stop a tool call. */
+  private requireCodeGraph(actor: Actor): void {
+    if (!actor.usedCodeGraph && this.codeIndex(actor.conversationId) === 'ready')
+      throw new BoardError('The user requires CodeGraph in this project, and you have not used it in this run. Call codegraph_explore on the MCP server "codegraph" (or run: codegraph explore "<names>") for the code that this is about, and check what else depends on it. Then repeat this call.')
   }
 
   documentPath(conversationId: number, kind: DocumentKind): string | null {
@@ -283,6 +305,17 @@ export class Board {
       }
     },
     {
+      name: 'skip_index', kinds: ['orchestrator'],
+      description: 'Record that the user does not want a CodeGraph index for this project. Call it only after the user said so.',
+      schema: {},
+      handle: (a) => {
+        if (this.codeIndex(a.conversationId) !== 'missing') throw new BoardError('There is nothing to skip.')
+        this.store.skipIndex(this.store.projectOf(a.conversationId).id)
+        this.store.addMessage(a.conversationId, 'system', 'This project works without CodeGraph. To change that, run codegraph init in its folder.')
+        return 'Saved.'
+      }
+    },
+    {
       name: 'create_tasks', kinds: ['orchestrator'],
       description: 'Add tasks to the board in SDLC order. depends_on can point to existing tasks and to earlier tasks in the same call.',
       schema: {
@@ -298,6 +331,9 @@ export class Board {
         })).min(1)
       },
       handle: (a, { tasks }) => {
+        if (this.codeIndex(a.conversationId) === 'missing')
+          throw new BoardError('This project has no CodeGraph index, and the user requires CodeGraph. Ask the user whether to create it, and end your turn. After a yes, run: codegraph init -y --local-only. After a no, call skip_index.')
+        this.requireCodeGraph(a)
         const created: Task[] = []
         for (const t of tasks) {
           this.checkRoles(t.role, t.gates)
@@ -416,6 +452,7 @@ export class Board {
       },
       handle: (a, args) => {
         const task = this.own(a, 'in_progress')
+        this.requireCodeGraph(a)
         const body = [
           args.summary, args.files.length ? `Files: ${args.files.join(', ')}` : '',
           `Verification: ${args.verification}`, args.open_points ? `Open: ${args.open_points}` : ''
@@ -452,6 +489,7 @@ export class Board {
       },
       handle: (a, { evidence }) => {
         const task = this.own(a, 'in_review')
+        this.requireCodeGraph(a)
         const proven = new Set(evidence.map((e: { criterion: number }) => e.criterion))
         const missing = task.criteria.map((_, i) => i + 1).filter((n) => !proven.has(n))
         if (missing.length) throw new BoardError(`Evidence is missing for criterion ${missing.join(', ')}. Verify it, or reject the task.`)
@@ -478,7 +516,10 @@ export class Board {
       name: 'reject_task', kinds: ['gate'],
       description: 'Send the task back to the assignee.',
       schema: { reasons: z.array(z.string().min(1)).min(1).describe('One problem per item: file, what is wrong, what is expected') },
-      handle: (a, { reasons }) => this.reject(this.own(a, 'in_review'), this.actorName(a), reasons.map((r: string) => `- ${r}`).join('\n'))
+      handle: (a, { reasons }) => {
+        this.requireCodeGraph(a)
+        return this.reject(this.own(a, 'in_review'), this.actorName(a), reasons.map((r: string) => `- ${r}`).join('\n'))
+      }
     }
   ]
 }

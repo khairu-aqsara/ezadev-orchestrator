@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Columns3, Info, Palette, TriangleAlert, UsersRound, X, type LucideIcon } from 'lucide-react'
-import type { Agent, Choice, Fonts, Project, Role, Settings, SettingsTab } from '../../shared/types.ts'
+import { Columns3, Info, Palette, RotateCw, TriangleAlert, UsersRound, Wrench, X, type LucideIcon } from 'lucide-react'
+import type { Agent, Choice, Fonts, Project, Role, Settings, SettingsTab, Tools } from '../../shared/types.ts'
 import icon from '../../../build/icon.svg'
 import { author, version } from '../../../package.json'
 import { api, errorText } from './api.ts'
@@ -10,7 +10,7 @@ import { Team } from './Team.tsx'
 
 const TABS: Record<SettingsTab, { name: string; icon: LucideIcon }> = {
   appearance: { name: 'Appearance', icon: Palette }, team: { name: 'Team', icon: UsersRound }, tasks: { name: 'Tasks', icon: Columns3 },
-  about: { name: 'About', icon: Info }
+  tools: { name: 'Tools', icon: Wrench }, about: { name: 'About', icon: Info }
 }
 const SYSTEM: Choice = { value: 'system-ui', name: 'System' }
 const FONTS = [
@@ -66,6 +66,7 @@ export function SettingsWindow({ first }: { first: SettingsTab }) {
             <div className="team-body">
               {tab === 'appearance' && <Appearance settings={settings} change={change} />}
               {tab === 'tasks' && <Tasks settings={settings} change={change} attempt={attempt} />}
+              {tab === 'tools' && <ToolsTab settings={settings} change={change} attempt={attempt} />}
               {tab === 'about' && <About />}
             </div>
           </main>
@@ -115,6 +116,45 @@ function Appearance({ settings, change }: TabProps) {
         </div>
       </section>
     </>
+  )
+}
+
+const TOOLS = [
+  {
+    key: 'codegraph', name: 'CodeGraph', install: 'curl -fsSL https://raw.githubusercontent.com/colbymchenry/codegraph/main/install.sh | sh',
+    note: 'An index of the code. When it is on, each agent must look there before it searches or reads code, and cannot hand over or review without it. The orchestrator asks you before it indexes a new project.'
+  },
+  {
+    key: 'rtk', name: 'RTK', install: 'brew install rtk',
+    note: 'Shortens the output of shell commands, which saves tokens. When it is on, commands of Claude Code and OpenCode run through it. Command Code gets it as an instruction only.'
+  }
+] as const
+
+function ToolsTab({ settings, change, attempt }: TabProps & { attempt(action: () => Promise<unknown>): Promise<void> }) {
+  const [found, setFound] = useState<Tools | null>(null)
+  const check = useCallback(() => {
+    setFound(null)
+    void attempt(async () => setFound(await api.tools()))
+  }, [attempt])
+  useEffect(check, [check])
+  return (
+    <section className="group">
+      {TOOLS.map(({ key, name, note, install }) => {
+        const version = found?.[key], missing = found !== null && !version
+        return (
+          <div key={key} className="setting tool-setting">
+            <span>
+              <strong>{name}</strong><small>{note}</small>
+              <small className={missing ? 'missing' : ''}>{!found ? 'Looking for it…' : version ? `Installed, version ${version}` : 'Not installed. Run this in a terminal, then check again:'}</small>
+              {missing && <span className="install"><code>{install}</code><button onClick={check}><RotateCw size={13} />Check again</button></span>}
+            </span>
+            {/* A tool that disappeared can still be switched off. */}
+            <input type="checkbox" role="switch" className="switch" aria-label={`Use ${name}`} checked={settings[key]} disabled={!version && !settings[key]}
+              onChange={(e) => change({ [key]: e.target.checked })} />
+          </div>
+        )
+      })}
+    </section>
   )
 }
 

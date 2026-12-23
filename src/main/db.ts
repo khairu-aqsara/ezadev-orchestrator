@@ -53,7 +53,7 @@ const now = (): string => new Date().toISOString()
 const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files', 'orchestrator'])
 /** Columns that came after the first version. */
 const ADDED_COLUMNS = {
-  projects: { checks: "TEXT NOT NULL DEFAULT 'null'" },
+  projects: { checks: "TEXT NOT NULL DEFAULT 'null'", skipIndex: 'INTEGER NOT NULL DEFAULT 0' },
   tasks: {
     files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0',
     runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0'
@@ -63,7 +63,7 @@ const ADDED_COLUMNS = {
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
 }
 const DEFAULT_SETTINGS: Settings = {
-  uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3
+  uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3, codegraph: false, rtk: false
 }
 
 /** News that the orchestrator has not read yet. */
@@ -152,7 +152,7 @@ export class Store {
       'SELECT id, projectId, title, phase, createdAt FROM conversations ORDER BY id DESC'
     )
     return this.all<Row>('SELECT * FROM projects ORDER BY name COLLATE NOCASE').map((p) => ({
-      ...p, checks: JSON.parse(p.checks),
+      ...p, checks: JSON.parse(p.checks), skipIndex: !!p.skipIndex,
       conversations: conversations.filter((c) => c.projectId === p.id)
     }) as Project)
   }
@@ -170,9 +170,13 @@ export class Store {
     this.run('UPDATE projects SET checks = ? WHERE id = ?', JSON.stringify(checks), projectId)
   }
 
+  skipIndex(projectId: number): void {
+    this.run('UPDATE projects SET skipIndex = 1 WHERE id = ?', projectId)
+  }
+
   projectOf(conversationId: number): Omit<Project, 'conversations'> {
     const row = this.get<Row>('SELECT p.* FROM projects p JOIN conversations c ON c.projectId = p.id WHERE c.id = ?', conversationId)!
-    return { ...row, checks: JSON.parse(row.checks) } as Project
+    return { ...row, checks: JSON.parse(row.checks), skipIndex: !!row.skipIndex } as Project
   }
 
   createConversation(projectId: number): number {

@@ -1,4 +1,4 @@
-import type { Role } from '../shared/types.ts'
+import type { CodeIndex, Role } from '../shared/types.ts'
 
 type RoleSeed = Omit<Role, 'agentId' | 'model' | 'effort' | 'builtin'>
 
@@ -61,6 +61,16 @@ You judge the work of another member and you do not change it: the app denies fi
 Finish with exactly one call: approve_task with evidence for every criterion, or reject_task with concrete reasons that the assignee can act on. When a check fails only because another task is half finished, call retry_alone instead.`
 }
 
-export function systemPrompt(role: Role): string {
-  return `${SHARED}\n\n${BY_KIND[role.kind]}\n\n<role name="${role.name}">\n${role.instructions}\n</role>`
+function tools(kind: Role['kind'], index: CodeIndex, rtk: boolean): string {
+  const lines = ['Read a file with your read tool and a line range, not with cat or sed, so that you load only what you need.']
+  if (rtk) lines.push('The user requires RTK. Prefix each shell command that it supports with rtk, for example: rtk git status, rtk grep, rtk read.')
+  if (index === 'ready')
+    lines.push('The user requires CodeGraph. Before you search or open code, call codegraph_explore on the MCP server "codegraph" with symbol and file names. It returns the source, the callers, and what a change affects. Treat that source as already read. Use a text search only for plain text, such as a message or a config key. The app refuses a code search before that call, and a handover or review without it.')
+  if (index === 'missing' && kind === 'orchestrator')
+    lines.push('The user requires CodeGraph, and this project has no index yet. Before you plan, ask the user whether you may create it. After a yes, run "codegraph init -y --local-only" in the project folder, and use the command: codegraph explore "<names>". After a no, call skip_index. create_tasks is closed until then.')
+  return lines.join('\n')
+}
+
+export function systemPrompt(role: Role, index: CodeIndex, rtk: boolean): string {
+  return `${SHARED}\n${tools(role.kind, index, rtk)}\n\n${BY_KIND[role.kind]}\n\n<role name="${role.name}">\n${role.instructions}\n</role>`
 }

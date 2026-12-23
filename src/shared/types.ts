@@ -51,6 +51,8 @@ export interface Project {
   path: string
   /** Commands that the app runs after each handover, for example a type check and the tests. Null until someone sets them. */
   checks: string[] | null
+  /** The user does not want a CodeGraph index for this project. */
+  skipIndex: boolean
   conversations: ConversationSummary[]
 }
 
@@ -182,7 +184,17 @@ export interface Settings {
   chatSize: number
   /** Most tasks that run at the same time in one project. */
   parallel: number
+  /** Agents must use CodeGraph to find code. */
+  codegraph: boolean
+  /** Shell commands of agents run through RTK. */
+  rtk: boolean
 }
+
+/** Versions of the optional command line tools. Null when a tool is not installed. */
+export interface Tools { codegraph: string | null; rtk: string | null }
+
+/** Off: not wanted. Missing: wanted, but the project has no index yet. */
+export type CodeIndex = 'off' | 'missing' | 'ready'
 
 export interface FileChange {
   path: string
@@ -207,7 +219,7 @@ export interface ChangeSet {
 
 export interface Fonts { all: string[]; fixed: string[] }
 
-export type SettingsTab = 'appearance' | 'team' | 'tasks' | 'about'
+export type SettingsTab = 'appearance' | 'team' | 'tasks' | 'tools' | 'about'
 
 export interface Snapshot {
   conversation: Conversation
@@ -252,6 +264,7 @@ export interface Api {
   commit(conversationId: number, paths: string[], message: string): Promise<string>
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
   settings(): Promise<Settings>
+  tools(): Promise<Tools>
   fonts(): Promise<Fonts>
   saveSettings(settings: Settings): Promise<void>
   openSettings(tab: SettingsTab): Promise<void>

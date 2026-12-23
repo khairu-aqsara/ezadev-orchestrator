@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto'
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { json } from 'node:stream/consumers'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import type { Actor, Board } from './board.ts'
 import { type Changes, changesText } from './changes.ts'
 import { BOARD_SERVER } from './policy.ts'
+import type { CodeIndex } from '../shared/types.ts'
 
 /** Local MCP endpoint. Each agent gets its own secret URL, and that URL is its identity on the board. */
 export class BoardServer {
@@ -21,8 +23,10 @@ export class BoardServer {
     this.changes = changes
     this.onCall = onCall
     this.http = createServer(async (req, res) => {
-      const actor = this.actors.get(req.url?.slice(1) ?? '')
+      const [, token, path] = req.url?.split('/') ?? []
+      const actor = this.actors.get(token)
       if (!actor) return void res.writeHead(404).end()
+      if (path === 'guard') return void this.guard(actor, req, res)
       const server = this.serverFor(actor)
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       res.on('close', () => void server.close())
@@ -36,6 +40,14 @@ export class BoardServer {
     })
   }
 
+  /** Answers a hook of an agent, in the format of Claude Code. A broken question must not stop the agent. */
+  private async guard(actor: Actor, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const call = (await json(req).catch(() => ({}))) as { tool_name?: string; tool_input?: Record<string, unknown> }
+    const reason = this.board.guard(actor, { tool: call.tool_name ?? '', input: call.tool_input ?? {} })
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reason
+      ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } } : {}))
+  }
+
   listen(): Promise<void> {
     return new Promise((resolve, reject) => {
       this.http.once('error', reject)
@@ -43,11 +55,11 @@ export class BoardServer {
     })
   }
 
-  register(actor: Actor): { url: string; release(): void } {
+  register(actor: Actor): { url: string; codeIndex: CodeIndex; release(): void } {
     const token = randomBytes(24).toString('hex')
     this.actors.set(token, actor)
     const { port } = this.http.address() as AddressInfo
-    return { url: `http://127.0.0.1:${port}/${token}`, release: () => this.actors.delete(token) }
+    return { url: `http://127.0.0.1:${port}/${token}`, codeIndex: this.board.codeIndex(actor.conversationId), release: () => this.actors.delete(token) }
   }
 
   close(): void {

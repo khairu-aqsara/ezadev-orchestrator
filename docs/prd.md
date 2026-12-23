@@ -18,6 +18,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 12. In the chat, the user attaches images and PDFs, and chooses the agent, model, and effort of the orchestrator for one conversation.
 13. Each project has check commands, such as a type check and the tests. The orchestrator sets them once when the project has none, and the user can change them. The app runs them after each handover, and a failure goes back to the member. A gate sees the changes that the app recorded.
 14. The app stops an agent that is stuck, and tries a failed run once more before it blocks the task.
+15. CodeGraph and RTK are optional tools with a switch in the settings, which also shows whether they are installed. When CodeGraph is on, every agent must use it, and the orchestrator asks the user before it indexes a project. When RTK is on, shell commands run through it where the agent allows that.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

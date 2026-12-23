@@ -1,13 +1,15 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { AcpConnection, type ConfigOption, type LaunchSpec, type SessionInfo, type SessionParams } from './acp.ts'
+import { pathToFileURL } from 'node:url'
+import { AcpConnection, type ConfigOption, type LaunchSpec, type SessionInfo, type SessionParams, toolTitle, type ToolCallInfo } from './acp.ts'
 import type { AgentHandle, AgentRunner, OpenOptions } from './engine.ts'
 import type { BoardServer } from './mcp.ts'
+import { usesCodeGraph } from './guard.ts'
 import { BOARD_SERVER } from './policy.ts'
 import { systemPrompt } from './team.ts'
-import type { Agent, AgentOptions, Choice } from '../shared/types.ts'
+import type { Agent, AgentOptions, Choice, Settings, Tools } from '../shared/types.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -55,6 +57,18 @@ export function findAgents(env: Env, home = homedir()): Agent[] {
   return found
 }
 
+const firstLine = (command: string, args: string[], env: Env): Promise<string | null> => new Promise((resolve) =>
+  execFile(command, args, { env: env as NodeJS.ProcessEnv, timeout: 10_000 }, (_, stdout) => resolve(stdout?.trim().split('\n')[0] || null)))
+
+/** Looks for the optional tools. Another program is also called "rtk", and only the right one can rewrite a command. */
+export async function findTools(env: Env): Promise<Tools> {
+  const codegraph = which('codegraph', env), rtk = which('rtk', env)
+  const version = async (path: string | null) => path && firstLine(path, ['--version'], env)
+  const isRtk = rtk && (await firstLine(rtk, ['rewrite', 'git status'], env)) === 'rtk git status'
+  const [graph, killer] = await Promise.all([version(codegraph), version(isRtk ? rtk : null)])
+  return { codegraph: graph || null, rtk: killer?.replace(/^rtk /, '') || null }
+}
+
 const listed = (option: ConfigOption | undefined): (Choice & { description?: string })[] =>
   (option?.options ?? []).flatMap((o) => (o.options ? o.options : o.value !== undefined ? [{ value: o.value, name: o.name, description: o.description }] : []))
 const offers = (option: ConfigOption | undefined, value: string): boolean => listed(option).some((c) => c.value === value)
@@ -80,15 +94,41 @@ export class LocalAgents implements AgentRunner {
   private boardServer: BoardServer
   private adapterPath: string
   private probeDir: string
+  private pluginPath: string
+  private settings: () => Pick<Settings, 'codegraph' | 'rtk'>
   /** The model that each agent uses when the user chose none. */
   private defaultModels = new Map<string, string | undefined>()
 
-  constructor(options: { env: Env; boardServer: BoardServer; adapterPath: string; probeDir: string }) {
+  constructor(options: { env: Env; boardServer: BoardServer; adapterPath: string; probeDir: string; pluginPath: string; settings(): Pick<Settings, 'codegraph' | 'rtk'> }) {
+    this.pluginPath = options.pluginPath
+    this.settings = options.settings
     this.env = clean(options.env)
     this.boardServer = options.boardServer
     this.adapterPath = options.adapterPath
     this.probeDir = options.probeDir
     this.agents = findAgents(this.env)
+  }
+
+  /** An installation can add a folder to the PATH, so this reads the shell again. */
+  async tools(): Promise<Tools> {
+    this.env = clean(await loginShellEnv())
+    return findTools(this.env)
+  }
+
+  private required(name: 'codegraph' | 'rtk', label: string): string | null {
+    if (!this.settings()[name]) return null
+    const path = which(name, this.env)
+    if (!path) throw new Error(`${label} is switched on, and it is not installed. Install it or switch it off in Settings, Tools.`)
+    return path
+  }
+
+  /** The profile of the user can have the hook of RTK already. */
+  private hasRtkHook(agent: Agent): boolean {
+    try {
+      return readFileSync(join(agent.configDir ?? join(homedir(), '.claude'), 'settings.json'), 'utf8').includes('rtk hook')
+    } catch {
+      return false
+    }
   }
 
   label(agentId: string): string {
@@ -101,18 +141,18 @@ export class LocalAgents implements AgentRunner {
     return agent
   }
 
-  private launch(agent: Agent): LaunchSpec {
+  private launch(agent: Agent, extra: Env = {}): LaunchSpec {
     if (agent.kind === 'claude') {
       const node = which('node', this.env)
       if (!node) throw new Error('Node.js is required to run Claude Code here, and it is not in the PATH of your shell.')
       return {
         command: node, args: [this.adapterPath],
-        env: { ...this.env, CLAUDE_CODE_EXECUTABLE: agent.command, ...(agent.configDir ? { CLAUDE_CONFIG_DIR: agent.configDir } : {}) }
+        env: { ...this.env, ...extra, CLAUDE_CODE_EXECUTABLE: agent.command, ...(agent.configDir ? { CLAUDE_CONFIG_DIR: agent.configDir } : {}) }
       }
     }
     if (agent.kind === 'opencode') {
       const permission = { edit: 'ask', bash: 'ask', task: 'deny' }
-      return { command: agent.command, args: ['acp'], env: { ...this.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission }) } }
+      return { command: agent.command, args: ['acp'], env: { ...this.env, ...extra, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission, plugin: [pathToFileURL(this.pluginPath).href] }) } }
     }
     return { command: agent.command, args: ['acp'], env: this.env }
   }
@@ -140,20 +180,38 @@ export class LocalAgents implements AgentRunner {
 
   async open(options: OpenOptions): Promise<AgentHandle> {
     const agent = this.agent(options.role.agentId)
+    const codegraph = this.required('codegraph', 'CodeGraph'), rtk = this.required('rtk', 'RTK')
     const seat = this.boardServer.register(options.actor)
-    const connection = new AcpConnection(this.launch(agent), options.cwd, options)
+    const guardUrl = `${seat.url}/guard`
+    const connection = new AcpConnection(this.launch(agent, { ...(codegraph && { EZADEV_GUARD_URL: guardUrl }), ...(rtk && { EZADEV_RTK: rtk }) }), options.cwd, {
+      onPermission: options.onPermission,
+      onUpdate: (update) => {
+        // Command Code has no hook for one run, so the app learns it from here.
+        const call = update as unknown as ToolCallInfo
+        if (update.sessionUpdate.startsWith('tool_call') && usesCodeGraph({ tool: toolTitle(call) ?? '', input: (call.rawInput ?? {}) as Record<string, unknown> })) options.actor.usedCodeGraph = true
+        options.onUpdate(update)
+      }
+    })
     const close = (): void => {
       seat.release()
       connection.close()
     }
     try {
       await connection.initialize()
-      const role = systemPrompt(options.role)
+      const role = systemPrompt(options.role, seat.codeIndex, rtk !== null)
+      const hook = (matcher: string, command: string) => ({ matcher, hooks: [{ type: 'command', command, timeout: 10 }] })
+      const hooks = [
+        ...(codegraph ? [hook('', `curl -s -m 8 --data-binary @- ${guardUrl}`)] : []),
+        ...(rtk && !this.hasRtkHook(agent) ? [hook('Bash', 'rtk hook claude')] : [])
+      ]
       const params: SessionParams = {
-        cwd: options.cwd, mcpServers: [{ type: 'http', name: BOARD_SERVER, url: seat.url, headers: [] }],
+        cwd: options.cwd, mcpServers: [
+          { type: 'http', name: BOARD_SERVER, url: seat.url, headers: [] },
+          ...(codegraph && seat.codeIndex === 'ready' ? [{ name: 'codegraph', command: codegraph, args: ['serve', '--mcp', '--path', options.cwd], env: [] as [] }] : [])
+        ],
         ...(agent.kind === 'claude' && {
           // "append" keeps the default prompt of Claude Code and its CLAUDE.md.
-          _meta: { systemPrompt: { append: role }, claudeCode: { options: { disallowedTools: ['Task', 'Agent', 'Workflow'] } } }
+          _meta: { systemPrompt: { append: role }, claudeCode: { options: { disallowedTools: ['Task', 'Agent', 'Workflow'], settings: { hooks: { PreToolUse: hooks } } } } }
         })
       }
       let info: SessionInfo | null = null
