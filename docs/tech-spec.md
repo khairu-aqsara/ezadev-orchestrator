@@ -23,6 +23,10 @@ renderer (React) --IPC--> main process
 | Each task declares its files. Tasks of a project run together only when those do not overlap. A task without files runs alone | All members share one working tree |
 | An edit outside the declared files reserves the file, or is refused when another task has it. The refused task waits, then resumes | The plan can be wrong about files |
 | A gate can postpone its check until no other task runs (`retry_alone`) | Unfinished work of another task can break a build or a test |
+| The app runs the check commands of the project after `submit_work` (`src/main/checks.ts`). A failure counts as a rejection. The orchestrator can switch the checks off for a task (`run_checks`) | A measured result costs no model run, and a gate does not have to trust the handover. Some tasks leave the project broken until a later task |
+| The orchestrator sets the checks once (`set_checks`). After that only the user changes them, and a list that the user emptied stays empty | The user does not have to configure a project, and keeps the last word |
+| Checks that fail while another task runs start again when no other task runs | Unfinished work of the other task can be the cause |
+| `get_changes` gives an agent the recorded diff of a task | The file list in a handover is only a claim |
 | A snapshot before and after each run, as git trees in a store of the app (`src/main/changes.ts`) | The project can hold older edits and several tasks run at once, so `git diff` cannot tell who changed what |
 | Role text is appended to Claude's prompt. Other agents get it in the first message | The default system prompt stays in force |
 | Images go to the agent inside the message, PDFs as links, and every attachment also as a path in the text | Command Code ignores a PDF inside the message. OpenCode guessed the content when it only had the path. Members get the path in a task |
@@ -34,11 +38,12 @@ renderer (React) --IPC--> main process
 todo -> in_progress -> in_review -> done
             ^              | reject
             +-- rejected <-+     third rejection -> blocked
+in_review starts with the project checks. Without gates, passed checks lead to done.
 in_progress or in_review -> needs_discussion -> back to the member who asked
 ```
 
 ## Permissions
-`src/main/policy.ts` decides. Workers edit inside the project. Gates edit nothing. The orchestrator edits Markdown in the project and in the journal vault. Commands that publish or destroy ask the user. This is a text match on the command and not a sandbox: a script that an agent writes can pass it, and a gate can still change files through the shell. File reservations have the same limit: they cover the edit tools, not shell commands.
+`src/main/policy.ts` decides. Workers edit inside the project. Gates edit nothing. The orchestrator edits Markdown in the project and in the journal vault. Commands that publish or destroy ask the user. This is a text match on the command and not a sandbox: a script that an agent writes can pass it, and a gate can still change files through the shell. The check commands run without a question. `set_checks` refuses the commands that would ask the user. File reservations have the same limit: they cover the edit tools, not shell commands.
 
 ## Data
 `~/Library/Application Support/Ezadev Orchestrator/orchestrator.db`. Chat attachments are in `attachments/<conversation>/` next to it, and are removed with the conversation. Snapshots are in `snapshots/`. They hold copies of project files that `.gitignore` does not exclude. For a git project they read existing objects from the user's repository, so an aggressive `git gc` there can remove the base of an old diff. PRD, tech spec, and decisions of a request go to `docs/orchestrator/<date>-<id>-<title>/` in the user's project.

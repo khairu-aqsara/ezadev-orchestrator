@@ -116,6 +116,7 @@ function Card({ task, snapshot, roles, onOpen }: { task: Task; snapshot: Snapsho
         <span className="seq">T{task.seq}</span>
         {task.rejections > 0 && <span className="tag rejected" title={`Rejected ${task.rejections} times`}><Undo2 size={11} />{task.rejections}</span>}
         {task.status === 'cancelled' && <span className="tag">Cancelled</span>}
+        {task.status === 'in_review' && task.unchecked && <span className="tag" title="The app runs the checks of the project">Checks</span>}
         {task.status === 'needs_discussion' && <span className="tag waiting"><MessageCircleQuestion size={11} />Question</span>}
         {task.status === 'blocked' && <span className="tag rejected"><OctagonAlert size={11} />Blocked</span>}
       </span>
@@ -149,7 +150,7 @@ export function Track({ task, roles, running, named = false }: { task: Task; rol
         const state = i < at ? 'passed' : i === at && !['todo', 'cancelled'].includes(task.status) ? 'here' : 'ahead'
         return (
           <span key={i} className={`stop ${state}`}>
-            <span className="face"><RoleAvatar role={role} size={named ? 30 : 24} busy={i === at && running} />{state === 'passed' && <i className="tick"><Check size={8} strokeWidth={4} /></i>}</span>
+            <span className="face"><RoleAvatar role={role} size={named ? 30 : 24} busy={i === at && running && !task.unchecked} />{state === 'passed' && <i className="tick"><Check size={8} strokeWidth={4} /></i>}</span>
             {named && <small>{role?.name ?? id}</small>}
           </span>
         )

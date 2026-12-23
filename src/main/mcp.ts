@@ -3,7 +3,9 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { z } from 'zod'
 import type { Actor, Board } from './board.ts'
+import { type Changes, changesText } from './changes.ts'
 import { BOARD_SERVER } from './policy.ts'
 
 /** Local MCP endpoint. Each agent gets its own secret URL, and that URL is its identity on the board. */
@@ -11,10 +13,12 @@ export class BoardServer {
   private http: Server
   private actors = new Map<string, Actor>()
   private board: Board
+  private changes: Changes
   private onCall: (conversationId: number) => void
 
-  constructor(board: Board, onCall: (conversationId: number) => void) {
+  constructor(board: Board, changes: Changes, onCall: (conversationId: number) => void) {
     this.board = board
+    this.changes = changes
     this.onCall = onCall
     this.http = createServer(async (req, res) => {
       const actor = this.actors.get(req.url?.slice(1) ?? '')
@@ -60,6 +64,17 @@ export class BoardServer {
         return { content: [{ type: 'text' as const, text }], isError }
       })
     }
+    // Not a tool of the board, because it reads git and the board answers inside a database transaction.
+    server.registerTool('get_changes', {
+      description: 'Show the files that a task really changed, with their diffs. The app recorded them, so they do not depend on what a member reported.',
+      inputSchema: {
+        task: z.string().describe('Task id, for example T3'),
+        files: z.array(z.string()).optional().describe('Only these files or folders')
+      }
+    }, async ({ task, files }) => {
+      const { id } = this.board.find(actor, task)
+      return { content: [{ type: 'text' as const, text: changesText((await this.changes.list(actor.conversationId, id)).files, files) }] }
+    })
     return server
   }
 }

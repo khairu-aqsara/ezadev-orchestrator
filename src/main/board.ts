@@ -3,7 +3,9 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { isStarted } from '../shared/scope.ts'
 import type { Conversation, DocumentKind, Role, Task } from '../shared/types.ts'
+import type { CheckResult } from './checks.ts'
 import type { Store } from './db.ts'
+import { isRiskyCommand } from './policy.ts'
 
 export interface Actor {
   conversationId: number
@@ -28,6 +30,7 @@ const FILES: Record<DocumentKind, string> = { prd: 'prd.md', tech_spec: 'tech-sp
 class BoardError extends Error {}
 
 const label = (t: Task): string => `T${t.seq}`
+const CHECKS = 'Project checks'
 
 /** The rules of the board. Agents reach it through MCP tools, the user through the app. */
 export class Board {
@@ -72,7 +75,7 @@ export class Board {
     return path
   }
 
-  private find(actor: Actor, ref: string): Task {
+  find(actor: Actor, ref: string): Task {
     const seq = Number(/^T?(\d+)$/i.exec(ref.trim())?.[1])
     const task = this.store.tasks(actor.conversationId).find((t) => t.seq === seq)
     if (!task) throw new BoardError(`There is no task ${ref}. Call get_board to see the task ids.`)
@@ -112,7 +115,7 @@ export class Board {
   /** Whether a paused task waits for its gate or for its assignee. The last handover or rejection tells. */
   private resumeStatus(task: Task): 'in_review' | 'in_progress' {
     const last = this.store.events(task.id).findLast((e) => e.type === 'handover' || e.type === 'rejected')
-    return last?.type === 'handover' && task.gates.length ? 'in_review' : 'in_progress'
+    return last?.type === 'handover' && (task.gates.length || task.unchecked) ? 'in_review' : 'in_progress'
   }
 
   /** Records a rejection and decides who acts next. */
@@ -121,7 +124,7 @@ export class Board {
     this.store.addEvent(task.id, actorName, 'rejected', reasons)
     const stuck = rejections % REJECTION_LIMIT === 0
     this.store.updateTask(task.id, {
-      status: stuck ? 'blocked' : 'rejected', rejections, gateIndex: 0, exclusive: false,
+      status: stuck ? 'blocked' : 'rejected', rejections, gateIndex: 0, exclusive: false, unchecked: false,
       pendingNote: `${actorName} rejected your work on ${label(task)}. Fix these points, check the result, and call submit_work again:\n${reasons}`
     })
     if (stuck)
@@ -131,6 +134,17 @@ export class Board {
       stuck ? `${label(task)} was rejected ${rejections} times and is on hold. The orchestrator looks for the cause.`
         : `${actorName} rejected ${label(task)}. It goes back to the assignee.`)
     return stuck ? 'Recorded. The orchestrator takes over. End your turn.' : 'Recorded. The assignee gets your reasons. End your turn.'
+  }
+
+  /** Records the result of the project's checks after a handover. A failure goes back to the assignee, and no gate has to run. */
+  finishChecks(task: Task, results: (CheckResult & { command: string })[]): void {
+    const failed = results.filter((r) => !r.ok)
+    if (failed.length) {
+      this.reject(task, CHECKS, `${failed.map((r) => `\`${r.command}\` failed:\n\`\`\`\n${r.output || 'No output.'}\n\`\`\``).join('\n')}\nIf your task did not cause this, call ask_orchestrator.`)
+      return
+    }
+    if (results.length) this.store.addEvent(task.id, CHECKS, 'system', `Passed after the handover:\n${results.map((r) => `- \`${r.command}\` (${r.seconds} s)`).join('\n')}`)
+    this.store.updateTask(task.id, { unchecked: false, exclusive: false, status: task.gates.length ? 'in_review' : 'done' })
   }
 
   /** The user looked at the result and wants something else. It does not count toward the rejection limit. */
@@ -159,6 +173,7 @@ export class Board {
   }
 
   describe(task: Task, withThread: boolean): string {
+    const { checks } = this.store.projectOf(task.conversationId)
     const roles = this.store.roles()
     const name = (id: string): string => roles.find((r) => r.id === id)?.name ?? id
     const lines = [
@@ -166,6 +181,7 @@ export class Board {
       `status: ${task.status}, assignee: ${name(task.roleId)}, gates: ${task.gates.map(name).join(' then ') || 'none'}`,
       `files: ${task.files.join(', ') || 'not declared'}`,
       `depends on: ${task.dependsOn.map((n) => `T${n}`).join(', ') || 'nothing'}`,
+      ...(checks?.length && task.runChecks ? [`checks that the app runs after submit_work: ${checks.join('; ')}`] : []),
       '', task.description, '', 'Acceptance criteria:', ...task.criteria.map((c, i) => `${i + 1}. ${c}`)
     ]
     if (withThread) {
@@ -252,6 +268,21 @@ export class Board {
         `Saved to ${this.writeDocument(this.store.conversation(a.conversationId)!, 'decisions', `- ${decision} Reason: ${reason}`, true)}`
     },
     {
+      name: 'set_checks', kinds: ['orchestrator'],
+      description: 'Set the commands that the app runs after each submit_work in this project, now and in later requests. It works only while the project has none. Run each command first, and give only commands that pass now.',
+      schema: { commands: z.array(z.string().trim().min(1)).min(1).describe('Commands for the project folder that end by themselves and change no files, for example ["pnpm typecheck", "pnpm test"]') },
+      handle: (a, { commands }) => {
+        const { id, checks } = this.store.projectOf(a.conversationId)
+        if (checks) throw new BoardError(`The checks are already set, and only the user changes them: ${checks.join('; ') || 'none'}.`)
+        // These commands later run without a question.
+        const refused = commands.find((c: string) => c.includes('\n') || isRiskyCommand(c))
+        if (refused) throw new BoardError(`"${refused}" cannot be a check. Use one line for each command, and nothing that publishes or destroys.`)
+        this.store.saveChecks(id, commands)
+        this.store.addMessage(a.conversationId, 'system', `The orchestrator set the project checks: ${commands.map((c: string) => `\`${c}\``).join(', ')}. You can change them in Settings, Tasks.`)
+        return 'Saved.'
+      }
+    },
+    {
       name: 'create_tasks', kinds: ['orchestrator'],
       description: 'Add tasks to the board in SDLC order. depends_on can point to existing tasks and to earlier tasks in the same call.',
       schema: {
@@ -262,7 +293,8 @@ export class Board {
           acceptance_criteria: z.array(z.string().min(1)).min(1).describe('Testable statements'),
           gates: z.array(z.string()).describe('Role ids that must approve, in order. Empty for none.'),
           depends_on: z.array(z.string()).describe('Task ids, for example ["T1"]'),
-          files: z.array(z.string()).describe('Every file or folder, relative to the project, that the task creates or changes. Empty when unknown, and then the task runs alone.')
+          files: z.array(z.string()).describe('Every file or folder, relative to the project, that the task creates or changes. Empty when unknown, and then the task runs alone.'),
+          run_checks: z.boolean().default(true).describe('Whether the app runs the check commands of the project after submit_work. False for documents, and when the checks can only pass after a later task.')
         })).min(1)
       },
       handle: (a, { tasks }) => {
@@ -271,7 +303,8 @@ export class Board {
           this.checkRoles(t.role, t.gates)
           created.push(this.store.addTask({
             conversationId: a.conversationId, title: t.title, description: t.description, roleId: t.role,
-            files: this.checkFiles(t.files), criteria: t.acceptance_criteria, gates: t.gates, dependsOn: t.depends_on.map((d: string) => this.find(a, d).seq)
+            files: this.checkFiles(t.files), criteria: t.acceptance_criteria, gates: t.gates, dependsOn: t.depends_on.map((d: string) => this.find(a, d).seq),
+            runChecks: t.run_checks
           }))
         }
         const { phase } = this.store.conversation(a.conversationId)!
@@ -288,7 +321,7 @@ export class Board {
       schema: {
         task: z.string(), title: z.string().optional(), description: z.string().optional(), role: z.string().optional(),
         acceptance_criteria: z.array(z.string()).min(1).optional(), gates: z.array(z.string()).optional(),
-        files: z.array(z.string()).optional()
+        files: z.array(z.string()).optional(), run_checks: z.boolean().optional()
       },
       handle: (a, args) => {
         const task = this.find(a, args.task)
@@ -300,7 +333,7 @@ export class Board {
         this.store.updateTask(task.id, {
           title: args.title ?? task.title, description: args.description ?? task.description, roleId, gates,
           gateIndex: 0, criteria: args.acceptance_criteria ?? task.criteria,
-          files: this.checkFiles(args.files ?? task.files), parked: isStarted(task),
+          files: this.checkFiles(args.files ?? task.files), runChecks: args.run_checks ?? task.runChecks, parked: isStarted(task),
           // A fresh session, so that the assignee reads the new text.
           sessionId: null
         })
@@ -388,7 +421,10 @@ export class Board {
           `Verification: ${args.verification}`, args.open_points ? `Open: ${args.open_points}` : ''
         ].filter(Boolean).join('\n\n')
         this.store.addEvent(task.id, this.actorName(a), 'handover', body)
-        this.store.updateTask(task.id, { status: task.gates.length ? 'in_review' : 'done', gateIndex: 0, exclusive: false, pendingNote: null })
+        const unchecked = task.runChecks && !!this.store.projectOf(a.conversationId).checks?.length
+        this.store.updateTask(task.id, {
+          status: task.gates.length || unchecked ? 'in_review' : 'done', unchecked, gateIndex: 0, exclusive: false, pendingNote: null
+        })
         return 'Recorded. End your turn.'
       }
     },

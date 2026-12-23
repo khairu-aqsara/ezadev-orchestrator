@@ -53,7 +53,11 @@ const now = (): string => new Date().toISOString()
 const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files', 'orchestrator'])
 /** Columns that came after the first version. */
 const ADDED_COLUMNS = {
-  tasks: { files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0' },
+  projects: { checks: "TEXT NOT NULL DEFAULT 'null'" },
+  tasks: {
+    files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0',
+    runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0'
+  },
   conversations: { orchestrator: 'TEXT' },
   messages: { attachments: "TEXT NOT NULL DEFAULT '[]'" },
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
@@ -90,7 +94,7 @@ const withAttachments = <T>(r: Row): T => ({ ...r, attachments: JSON.parse(r.att
 const toTask = (r: Row): Task =>
   ({
     ...r, criteria: JSON.parse(r.criteria), gates: JSON.parse(r.gates), dependsOn: JSON.parse(r.dependsOn), files: JSON.parse(r.files),
-    parked: !!r.parked, exclusive: !!r.exclusive
+    parked: !!r.parked, exclusive: !!r.exclusive, runChecks: !!r.runChecks, unchecked: !!r.unchecked
   }) as Task
 
 export class Store {
@@ -147,10 +151,10 @@ export class Store {
     const conversations = this.all<ConversationSummary>(
       'SELECT id, projectId, title, phase, createdAt FROM conversations ORDER BY id DESC'
     )
-    return this.all<Project>('SELECT * FROM projects ORDER BY name COLLATE NOCASE').map((p) => ({
-      ...p,
+    return this.all<Row>('SELECT * FROM projects ORDER BY name COLLATE NOCASE').map((p) => ({
+      ...p, checks: JSON.parse(p.checks),
       conversations: conversations.filter((c) => c.projectId === p.id)
-    }))
+    }) as Project)
   }
 
   addProject(name: string, path: string): Project {
@@ -162,8 +166,13 @@ export class Store {
     this.run('DELETE FROM projects WHERE id = ?', id)
   }
 
-  projectOf(conversationId: number): { id: number; name: string; path: string } {
-    return this.get('SELECT p.* FROM projects p JOIN conversations c ON c.projectId = p.id WHERE c.id = ?', conversationId)!
+  saveChecks(projectId: number, checks: string[]): void {
+    this.run('UPDATE projects SET checks = ? WHERE id = ?', JSON.stringify(checks), projectId)
+  }
+
+  projectOf(conversationId: number): Omit<Project, 'conversations'> {
+    const row = this.get<Row>('SELECT p.* FROM projects p JOIN conversations c ON c.projectId = p.id WHERE c.id = ?', conversationId)!
+    return { ...row, checks: JSON.parse(row.checks) } as Project
   }
 
   createConversation(projectId: number): number {
@@ -236,15 +245,15 @@ export class Store {
     return row && toTask(row)
   }
 
-  addTask(t: Pick<Task, 'conversationId' | 'title' | 'description' | 'roleId' | 'criteria' | 'gates' | 'dependsOn' | 'files'>): Task {
+  addTask(t: Pick<Task, 'conversationId' | 'title' | 'description' | 'roleId' | 'criteria' | 'gates' | 'dependsOn' | 'files'> & Partial<Pick<Task, 'runChecks'>>): Task {
     const { seq } = this.get<{ seq: number }>(
       'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM tasks WHERE conversationId = ?', t.conversationId
     )!
     const id = this.run(
-      `INSERT INTO tasks (conversationId, seq, title, description, roleId, criteria, gates, dependsOn, files, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tasks (conversationId, seq, title, description, roleId, criteria, gates, dependsOn, files, runChecks, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       t.conversationId, seq, t.title, t.description, t.roleId,
-      JSON.stringify(t.criteria), JSON.stringify(t.gates), JSON.stringify(t.dependsOn), JSON.stringify(t.files), now()
+      JSON.stringify(t.criteria), JSON.stringify(t.gates), JSON.stringify(t.dependsOn), JSON.stringify(t.files), Number(t.runChecks ?? true), now()
     )
     return this.task(id)!
   }

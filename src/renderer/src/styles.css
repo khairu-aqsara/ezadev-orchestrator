@@ -340,6 +340,8 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 .setting + .setting { border-top: 1px solid var(--line); }
 .setting > span:first-child { flex: 1; min-width: 0; } .setting strong { font-weight: 600; } .setting small { display: block; color: var(--muted); font-size: 12px; }
 .setting .picker { flex: none; width: 250px; margin: 0; }
+.checks { margin-top: 18px; } .checks .setting-note { padding-top: 14px; }
+.checks textarea { flex: none; width: 340px; resize: vertical; padding: 8px 11px; font-family: var(--code-font); font-size: 12px; line-height: 1.5; border: 1px solid var(--line); border-radius: 9px; background: var(--board); }
 .setting-note { padding: 0 16px 14px; max-width: 580px; color: var(--muted); }
 .about { display: grid; justify-items: center; margin-bottom: 24px; text-align: center; user-select: text; } .about h2 { margin-top: 8px; font-size: 21px; } .about small { color: var(--muted); }
 .about p { max-width: 520px; margin-top: 14px; line-height: 1.55; text-wrap: pretty; }

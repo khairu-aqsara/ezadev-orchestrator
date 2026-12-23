@@ -1,6 +1,7 @@
 import { isCovered, isStarted, overlaps } from '../shared/scope.ts'
 import type { SessionUpdate, ToolCallInfo } from './acp.ts'
 import type { Actor, Board } from './board.ts'
+import type { CheckResult } from './checks.ts'
 import type { InboxItem, Store } from './db.ts'
 import { editedProjectFiles } from './policy.ts'
 import type { Attachment, Role, Run, Task } from '../shared/types.ts'
@@ -32,6 +33,7 @@ export interface EngineHooks {
   changed(conversationId: number): void
   permission(role: Role, actor: Actor, cwd: string, call: ToolCallInfo): Promise<boolean>
   attention(conversationId: number, attention: Attention): void
+  check(command: string, cwd: string, signal: AbortSignal): Promise<CheckResult>
 }
 
 /** Records what a run changes in the project. */
@@ -59,7 +61,7 @@ interface ActiveTask {
   conversationId: number
   /** Files that the app refused because another task has them. */
   refused: string[]
-  handle: AgentHandle | null
+  handle: Pick<AgentHandle, 'cancel' | 'close'> | null
   stopped: boolean
 }
 
@@ -190,7 +192,8 @@ export class Engine {
   }
 
   private async runTask(projectId: number, task: Task): Promise<void> {
-    const review = task.status === 'in_review'
+    const purpose = task.status !== 'in_review' ? 'work' : task.unchecked ? 'check' : 'review'
+    const review = purpose === 'review'
     const role = this.store.role(review ? task.gates[task.gateIndex] : task.roleId)
     if (!role) {
       this.board.block(task, `The role "${review ? task.gates[task.gateIndex] : task.roleId}" no longer exists.`)
@@ -199,17 +202,19 @@ export class Engine {
     }
     const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false }
     this.activeTasks.set(task.id, active)
-    this.store.updateTask(task.id, { parked: false, ...(!review && { status: 'in_progress' as const }) })
+    this.store.updateTask(task.id, { parked: false, ...(purpose === 'work' && { status: 'in_progress' as const }) })
     const runId = this.store.startRun({
-      conversationId: task.conversationId, taskId: task.id, roleId: role.id,
-      agentLabel: this.runner.label(role.agentId), model: role.model, purpose: review ? 'review' : 'work'
+      conversationId: task.conversationId, taskId: task.id, purpose,
+      ...(purpose === 'check' ? { roleId: 'checks', agentLabel: 'Ezadev Orchestrator', model: '' }
+        : { roleId: role.id, agentLabel: this.runner.label(role.agentId), model: role.model })
     })
     this.hooks.changed(task.conversationId)
 
     let status: Run['status'] = 'finished'
     let error: string | null = null
     try {
-      await this.work(task, role, review, active, runId)
+      if (purpose === 'check') await this.check(task, active, runId)
+      else await this.work(task, role, review, active, runId)
     } catch (e) {
       status = 'failed'
       error = (e as Error).message
@@ -219,11 +224,36 @@ export class Engine {
     await this.changes.end(runId)
     if (active.stopped) status = 'cancelled'
     this.store.endRun(runId, status, status === 'failed' ? error : null)
-    if (status === 'failed') this.board.block(this.store.task(task.id)!, `${role.name} (${this.runner.label(role.agentId)}) stopped with an error: ${error}`)
+    if (status === 'failed') this.board.block(this.store.task(task.id)!, `${purpose === 'check' ? 'The check run' : `${role.name} (${this.runner.label(role.agentId)})`} stopped with an error: ${error}`)
     this.recorders.delete(runId)
     this.activeTasks.delete(task.id)
     this.hooks.changed(task.conversationId)
     this.tick()
+  }
+
+  /** Runs the check commands of the project on a handed over task. */
+  private async check(task: Task, active: ActiveTask, runId: number): Promise<void> {
+    const { path, checks } = this.store.projectOf(task.conversationId)
+    const abort = new AbortController()
+    const stop = (): void => abort.abort()
+    active.handle = { cancel: stop, close: stop }
+    // A check can change files too, for example a formatter.
+    await this.changes.begin(runId, task.conversationId)
+    const results: (CheckResult & { command: string })[] = []
+    for (const command of task.runChecks ? checks ?? [] : []) {
+      if (active.stopped) return
+      const item = this.store.addRunItem(runId, 'tool', command, null, 'in_progress')
+      this.hooks.changed(task.conversationId)
+      const result = await this.hooks.check(command, path, abort.signal)
+      this.store.updateRunItem(item, command, result.ok ? 'completed' : 'failed')
+      results.push({ command, ...result })
+    }
+    if (active.stopped) return
+    // Unfinished work of a task that ran at the same moment can be the cause, so the assignee gets no blame yet.
+    if (!task.exclusive && results.some((r) => !r.ok) && this.store.filesAround(runId).others.length) {
+      this.store.addEvent(task.id, 'Project checks', 'system', `Run again when no other task runs, because this failed next to other tasks: ${results.filter((r) => !r.ok).map((r) => `\`${r.command}\``).join(', ')}`)
+      this.store.updateTask(task.id, { exclusive: true })
+    } else this.board.finishChecks(task, results)
   }
 
   private async work(task: Task, role: Role, review: boolean, active: ActiveTask, runId: number): Promise<void> {
@@ -364,7 +394,8 @@ export class Engine {
     const pending = new Set(inbox.map(withFiles))
     const history = this.store.messages(conversationId).map((m) => ({ author: m.author, text: withFiles(m) }))
       .filter((m) => m.text && !pending.has(m.text)).slice(-HISTORY_MESSAGES)
-    const parts = [`<team>\n${team}\n</team>`]
+    const { checks } = this.store.projectOf(conversationId)
+    const parts = [`<team>\n${team}\n</team>`, `<project_checks>\n${checks ? checks.join('\n') || 'The user wants none.' : 'Not set yet.'}\n</project_checks>`]
     const docs = this.board.documents(conversationId)
     if (docs.length) parts.push(`<documents>\n${docs.map((d) => `${d.kind}: ${d.path}`).join('\n')}\n</documents>`)
     if (this.store.tasks(conversationId).length) parts.push(`<board>\n${this.board.overview(conversationId)}\n</board>`)

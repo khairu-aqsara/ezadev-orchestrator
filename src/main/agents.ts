@@ -28,7 +28,7 @@ export function loginShellEnv(): Promise<Env> {
 }
 
 /** Variables of a Claude Code session that started this app would leak into the agents. */
-function clean(env: Env): Env {
+export function clean(env: Env): Env {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(CLAUDECODE$|CLAUDE_|ELECTRON_|VITE_)/.test(k)))
 }
 

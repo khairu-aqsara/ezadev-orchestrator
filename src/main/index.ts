@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
 import type { Api, Approval, SettingsTab } from '../shared/types.ts'
-import { LocalAgents, loginShellEnv } from './agents.ts'
+import { clean, LocalAgents, loginShellEnv } from './agents.ts'
 import { Attachments } from './attachments.ts'
 import { Board } from './board.ts'
 import { Changes } from './changes.ts'
+import { runCheck } from './checks.ts'
 import { Store } from './db.ts'
 import { type Attention, Engine } from './engine.ts'
 import { installedFonts } from './fonts.ts'
@@ -112,13 +113,13 @@ async function start(): Promise<void> {
     pendingChanges.add(conversationId)
   }
 
-  const boardServer = new BoardServer(board, (conversationId) => {
+  const env = await loginShellEnv()
+  const changes = new Changes(join(data, 'snapshots'), store, env)
+  const boardServer = new BoardServer(board, changes, (conversationId) => {
     changed(conversationId)
     engine?.tick()
   })
   await boardServer.listen()
-  const env = await loginShellEnv()
-  const changes = new Changes(join(data, 'snapshots'), store, env)
   void changes.recover()
   const attachments = new Attachments(join(data, 'attachments'))
   const agents = new LocalAgents({
@@ -132,6 +133,7 @@ async function start(): Promise<void> {
   const approvals = new Map<string, Approval & { answer(allow: boolean): void }>()
   engine = new Engine(store, board, agents, changes, {
     changed,
+    check: (command, cwd, signal) => runCheck(command, cwd, clean(env), signal),
     attention: (id, attention) => notify(id, store.conversation(id)?.title ?? '', attention),
     permission(role, actor, cwd, call) {
       const decision = decide(call, actor.kind, cwd)
@@ -173,6 +175,9 @@ async function start(): Promise<void> {
       for (const c of project?.conversations ?? []) await api.removeConversation(c.id)
       store.removeProject(id)
       changes.removeProject(id)
+    },
+    async saveChecks(projectId, checks) {
+      store.saveChecks(projectId, checks)
     },
     createConversation: async (projectId) => store.createConversation(projectId),
     async removeConversation(id) {

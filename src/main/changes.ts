@@ -8,6 +8,27 @@ import type { Store } from './db.ts'
 /** Folders that a project without a .gitignore would otherwise add to each snapshot. */
 const EXCLUDED = 'node_modules/\n.venv/\n__pycache__/\n.DS_Store\n'
 const MAX_PATCH = 400_000
+/** Agents cut off or refuse longer tool results. */
+const MAX_REPORT = 40_000
+
+/** The changes as text for an agent. A diff that does not fit is named, so that the agent can ask for that file. */
+export function changesText(files: FileChange[], wanted: string[] = []): string {
+  const shown = wanted.length ? files.filter((f) => isCovered(f.path, wanted)) : files
+  if (!shown.length) return wanted.length ? 'The task did not change these files.' : 'The app recorded no changed files for this task.'
+  let room = MAX_REPORT
+  const parts = shown.map((f) => {
+    const title = `${f.path} (${f.status}, +${f.added} -${f.removed})`
+    if (f.binary) return `${title}\nBinary file.`
+    if (f.patch === null) return `${title}\nThe diff is too large to show. Read the file.`
+    if (f.patch.length > room) {
+      if (shown.length > 1) return `${title}\nLeft out to save room. Call get_changes with this file only.`
+      return `${title}\n${f.patch.slice(0, room)}\nThe rest is cut off. Read the file.`
+    }
+    room -= f.patch.length
+    return `${title}\n${f.patch}`
+  })
+  return `${shown.length} changed ${shown.length === 1 ? 'file' : 'files'}\n\n${parts.join('\n\n')}`
+}
 
 /**
  * Shows what agents changed. Each run gets a snapshot of the project before and after it. The snapshots are git trees in a

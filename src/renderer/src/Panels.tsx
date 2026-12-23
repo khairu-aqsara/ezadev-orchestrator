@@ -16,7 +16,7 @@ const EVENTS: Record<TaskEvent['type'], { verb: string; icon: LucideIcon }> = {
   approved: { verb: 'approved', icon: ThumbsUp }, rejected: { verb: 'rejected', icon: Undo2 },
   question: { verb: 'asked', icon: MessageCircleQuestion }, answer: { verb: 'answered', icon: Reply }, system: { verb: 'noted', icon: Info }
 }
-const PURPOSES: Record<Run['purpose'], string> = { plan: 'planning', work: 'working', review: 'reviewing' }
+const PURPOSES: Record<Run['purpose'], string> = { plan: 'planning', work: 'working', check: 'by the app', review: 'reviewing' }
 const RUN_STATES: Record<Run['status'], { name: string; icon: LucideIcon }> = {
   running: { name: 'In progress', icon: LoaderCircle }, finished: { name: 'Finished', icon: CircleCheck },
   failed: { name: 'Failed', icon: CircleX }, cancelled: { name: 'Stopped', icon: Ban }
@@ -108,8 +108,8 @@ function RunView({ run, roles, agents, open }: { run: Run & { items: RunItem[] }
         <ChevronRight size={14} className="chevron" />
         <RoleAvatar role={role} size={30} busy={run.status === 'running'} />
         <span className="run-who">
-          <span><strong>{role?.name ?? run.roleId}</strong> {PURPOSES[run.purpose]}</span>
-          <small><AgentMark agent={agents.find((a) => a.label === run.agentLabel)} />{run.agentLabel}{run.model && ` · ${run.model}`}</small>
+          <span><strong>{role?.name ?? (run.purpose === 'check' ? 'Checks' : run.roleId)}</strong> {PURPOSES[run.purpose]}</span>
+          <small>{run.purpose !== 'check' && <AgentMark agent={agents.find((a) => a.label === run.agentLabel)} />}{run.agentLabel}{run.model && ` · ${run.model}`}</small>
         </span>
         <span className={`run-state ${run.status}`}><State.icon size={14} />{State.name}{run.status === 'running' ? <Elapsed since={run.startedAt} /> : <time>{time(run.startedAt)}</time>}</span>
       </summary>

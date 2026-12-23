@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import { Changes } from '../src/main/changes.ts'
+import { Board } from '../src/main/board.ts'
+import { Changes, changesText } from '../src/main/changes.ts'
 import { Store } from '../src/main/db.ts'
+import { BoardServer } from '../src/main/mcp.ts'
 
 let root: string, dir: string, store: Store, changes: Changes, conversation: number
 const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
@@ -116,4 +118,38 @@ test('snapshots continue after the repository of the user lost objects', async (
   await end(two)
   expect(store.openChanges()).toEqual([])
   expect(await paths(null)).toEqual(['old.txt'])
+})
+
+test('a gate gets the recorded changes of a task over MCP', async () => {
+  repo()
+  const id = addTask('old.txt', 'new.txt')
+  const work = await begin(id)
+  write('old.txt', 'one\n2\n'); write('new.txt', 'x\n')
+  await end(work)
+  await begin(id) // The run of the gate itself.
+  const server = new BoardServer(new Board(store), changes, () => {})
+  await server.listen()
+  const { url } = server.register({ conversationId: conversation, roleId: 'reviewer', kind: 'gate', taskId: id })
+  const call = async (args: object) => {
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_changes', arguments: args } })
+    })
+    return ((await response.json()) as any).result
+  }
+  try {
+    expect((await call({ task: 'T1' })).content[0].text).toBe(
+      '2 changed files\n\nnew.txt (added, +1 -0)\n@@ -0,0 +1 @@\n+x\n\n\nold.txt (modified, +1 -1)\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n')
+    expect((await call({ task: 'T1', files: ['new.txt'] })).content[0].text).not.toContain('old.txt')
+    expect(await call({ task: 'T9' })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('There is no task T9') }] })
+  } finally {
+    server.close()
+  }
+})
+
+test('a diff that does not fit is named and can be asked for alone', () => {
+  const file = (path: string, size: number) => ({ path, status: 'modified' as const, added: 1, removed: 0, binary: false, patch: 'x'.repeat(size), taskId: 1, committed: false, mixed: false })
+  const files = [file('a.ts', 30_000), file('b.ts', 30_000)]
+  expect(changesText(files)).toContain('b.ts (modified, +1 -0)\nLeft out')
+  expect(changesText(files, ['b.ts'])).toContain('x'.repeat(30_000))
 })

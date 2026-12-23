@@ -49,6 +49,8 @@ export interface Project {
   id: number
   name: string
   path: string
+  /** Commands that the app runs after each handover, for example a type check and the tests. Null until someone sets them. */
+  checks: string[] | null
   conversations: ConversationSummary[]
 }
 
@@ -109,6 +111,10 @@ export interface Task {
   parked: boolean
   /** A gate asked to check again while no other task runs. */
   exclusive: boolean
+  /** Whether the checks of the project apply to this task. */
+  runChecks: boolean
+  /** Handed over, and the app has not finished the checks of the project yet. */
+  unchecked: boolean
   rejections: number
   sessionId: string | null
   sessionAgent: string | null
@@ -133,7 +139,7 @@ export interface Run {
   roleId: string
   agentLabel: string
   model: string
-  purpose: 'plan' | 'work' | 'review'
+  purpose: 'plan' | 'work' | 'check' | 'review'
   status: 'running' | 'finished' | 'failed' | 'cancelled'
   error: string | null
   startedAt: string
@@ -222,6 +228,7 @@ export interface Api {
   projects(): Promise<Project[]>
   addProject(): Promise<Project | null>
   removeProject(id: number): Promise<void>
+  saveChecks(projectId: number, checks: string[]): Promise<void>
   createConversation(projectId: number): Promise<number>
   removeConversation(id: number): Promise<void>
   snapshot(conversationId: number): Promise<Snapshot>

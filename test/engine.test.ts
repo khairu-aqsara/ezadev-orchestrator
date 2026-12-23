@@ -17,6 +17,7 @@ let opened: { role: string; sessionId: string | null; model: string }[]
 let failOpen: string | null
 let calls: string[]
 let files: string[]
+let check: (command: string) => boolean
 
 /** Plays an agent: each prompt of a role runs the next scripted turn of that role. */
 const runner: AgentRunner = {
@@ -62,10 +63,11 @@ beforeEach(() => {
   for (const r of DEFAULT_ROLES) store.saveRole({ ...r, agentId: 'fake', model: '', effort: '', builtin: true })
   board = new Board(store)
   engine = new Engine(store, board, runner, { begin: async () => {}, end: async () => {} }, {
-    changed() {}, permission: async () => true, attention: (_, a) => void calls.push(a.title)
+    changed() {}, permission: async () => true, attention: (_, a) => void calls.push(a.title),
+    check: async (command) => ({ ok: check(command), output: `output of ${command}`, seconds: 1 })
   })
   conversation = store.createConversation(store.addProject('p', dir).id)
-  script = {}; opened = []; failOpen = null; calls = []; files = []
+  script = {}; opened = []; failOpen = null; calls = []; files = []; check = () => true
 })
 afterEach(() => { engine.shutdown(); rmSync(dir, { recursive: true }) })
 
@@ -351,4 +353,88 @@ test('a model chosen in one conversation applies there only, and keeps the sessi
   await say(second, 3)
   expect(opened.map((o) => o.model)).toEqual(['', 'fast', ''])
   expect(opened[1].sessionId).toBe('s1')
+})
+
+const setChecks = (...commands: string[]) => store.saveChecks(store.projectOf(conversation).id, commands)
+const thread = (seq: number) => store.events(store.tasks(conversation)[seq - 1].id).map((e) => e.body).join('\n')
+
+test('failed checks go back to the assignee with the output, and no gate runs before they pass', async () => {
+  let second = '', review = ''
+  setChecks('lint', 'unit')
+  const results = [true, false, true, true]
+  check = () => results.shift()!
+  script = {
+    orchestrator: [() => {}], implementor: [submit, (c, p, e) => { second = p; submit(c, p, e) }],
+    reviewer: [(c, p, e) => { review = p; approve(c, p, e) }]
+  }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(second).toContain('`unit` failed:\n```\noutput of unit')
+  expect(second).not.toContain('`lint` failed')
+  expect(opened.map((o) => o.role).filter((r) => r !== 'orchestrator')).toEqual(['implementor', 'implementor', 'reviewer'])
+  expect(review).toContain('Passed after the handover:\n- `lint` (1 s)\n- `unit` (1 s)')
+  expect(store.tasks(conversation)[0].rejections).toBe(1)
+})
+
+test('a dependent task waits for the checks of a task without gates', async () => {
+  const order: string[] = []
+  setChecks('unit')
+  check = () => { order.push('check'); return true }
+  const work: Turn = (c, p, e) => { order.push('work'); submit(c, p, e) }
+  script = { orchestrator: [() => {}], implementor: [work, work] }
+  await runPlan(task({ gates: [] }), task({ gates: [], depends_on: ['T1'] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(order).toEqual(['work', 'check', 'work', 'check'])
+})
+
+test('checks that fail next to another task run again alone, without a rejection', async () => {
+  const b = gated()
+  setChecks('unit')
+  check = () => !store.tasks(conversation).some((t) => t.status === 'in_progress')
+  script = { orchestrator: [() => {}], implementor: [submit, b.turn] }
+  await runPlan(task({ gates: [], files: ['a.ts'] }), task({ gates: [], files: ['b.ts'] }))
+  await vi.waitFor(() => expect(store.tasks(conversation)[0].exclusive).toBe(true))
+  b.open()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(thread(1)).toContain('failed next to other tasks: `unit`')
+  expect(store.tasks(conversation).map((t) => t.rejections)).toEqual([0, 0])
+})
+
+test('the orchestrator can switch the checks off for a task', async () => {
+  setChecks('unit')
+  check = () => false
+  script = { orchestrator: [() => {}], implementor: [submit] }
+  await runPlan(task({ gates: [], run_checks: false }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(statuses()).toEqual(['done'])
+})
+
+test('a pause during the checks runs them again after resume', async () => {
+  setChecks('unit')
+  let runs = 0
+  check = () => { if (++runs === 1) engine.pauseWork(conversation); return runs > 1 }
+  script = { orchestrator: [() => {}], implementor: [submit] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(store.taskRuns(store.tasks(conversation)[0].id).at(-1)?.status).toBe('cancelled'))
+  expect(store.tasks(conversation)[0]).toMatchObject({ status: 'in_review', unchecked: true, rejections: 0 })
+  engine.startWork(conversation)
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(runs).toBe(2)
+})
+
+test('the orchestrator sets the checks once, and never over a choice of the user', () => {
+  const actor: Actor = { conversationId: conversation, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }
+  const set = (...commands: string[]) => board.call(actor, 'set_checks', { commands })
+  const checks = () => store.projectOf(conversation).checks
+  expect(checks()).toBeNull()
+  expect(set('npm test', 'git push').isError).toBe(true)
+  expect(set('npm test\nls').isError).toBe(true)
+  expect(checks()).toBeNull()
+  expect(set('npm test').isError).toBe(false)
+  expect(store.messages(conversation).at(-1)!.text).toContain('`npm test`')
+  expect(set('npm run lint').text).toContain('already set')
+  expect(checks()).toEqual(['npm test'])
+  setChecks() // The user empties the list.
+  expect(set('npm test').isError).toBe(true)
+  expect(checks()).toEqual([])
 })

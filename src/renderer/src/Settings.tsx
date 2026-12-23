@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Columns3, Info, Palette, TriangleAlert, UsersRound, X, type LucideIcon } from 'lucide-react'
-import type { Agent, Choice, Fonts, Role, Settings, SettingsTab } from '../../shared/types.ts'
+import type { Agent, Choice, Fonts, Project, Role, Settings, SettingsTab } from '../../shared/types.ts'
 import icon from '../../../build/icon.svg'
 import { author, version } from '../../../package.json'
 import { api, errorText } from './api.ts'
@@ -65,7 +65,7 @@ export function SettingsWindow({ first }: { first: SettingsTab }) {
             <header className="bar drag"><div className="titles"><h1>{TABS[tab].name}</h1></div></header>
             <div className="team-body">
               {tab === 'appearance' && <Appearance settings={settings} change={change} />}
-              {tab === 'tasks' && <Tasks settings={settings} change={change} />}
+              {tab === 'tasks' && <Tasks settings={settings} change={change} attempt={attempt} />}
               {tab === 'about' && <About />}
             </div>
           </main>
@@ -118,8 +118,17 @@ function Appearance({ settings, change }: TabProps) {
   )
 }
 
-function Tasks({ settings, change }: TabProps) {
+function Tasks({ settings, change, attempt }: TabProps & { attempt(action: () => Promise<unknown>): Promise<void> }) {
+  const [projects, setProjects] = useState<Project[]>([])
+  const load = useCallback(async () => setProjects(await api.projects()), [])
+  useEffect(() => {
+    void load()
+    // The user can add a project in the main window while this one is open.
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [load])
   return (
+    <>
     <section className="group">
       <div className="setting">
         <span><strong>Tasks at the same time</strong><small>Highest number for each project. 1 runs tasks one after another.</small></span>
@@ -127,6 +136,23 @@ function Tasks({ settings, change }: TabProps) {
       </div>
       <p className="setting-note">Tasks run together only when they change different files. A task that needs a file of another task waits until that task is done. More tasks at once use up your agent limits faster.</p>
     </section>
+    {projects.length > 0 && (
+      <section className="group checks">
+        <p className="setting-note">Checks are commands that the app runs in the project folder when a member hands over a task, for example a type check and the tests. Write one command per line. When a command fails, the task goes back to the member with the output. The orchestrator fills this in with the first request of a project and never changes it afterwards.</p>
+        {projects.map((p) => ({ ...p, checks: p.checks ?? [], unset: !p.checks })).map((p) => (
+          <label key={p.id} className="setting">
+            <span><strong>{p.name}</strong><small className="ellipsis" title={p.path}>{p.path}</small></span>
+            <textarea key={p.checks.join('\n')} rows={Math.max(2, p.checks.length)} defaultValue={p.checks.join('\n')} placeholder={p.unset ? 'The orchestrator sets them' : 'No checks'} spellCheck={false} aria-label={`Checks for ${p.name}`}
+              onBlur={(e) => {
+                const checks = e.target.value.split('\n').map((c) => c.trim()).filter(Boolean)
+                // A blur without an edit must not write an old text over newer checks.
+                if (checks.join('\n') !== p.checks.join('\n')) void attempt(() => api.saveChecks(p.id, checks).then(load))
+              }} />
+          </label>
+        ))}
+      </section>
+    )}
+    </>
   )
 }
 
