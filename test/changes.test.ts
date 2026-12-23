@@ -211,3 +211,21 @@ test('undo changes nothing when the old content is gone', async () => {
   await expect(changes.undo(id)).rejects.toThrow()
   expect([read('old.txt'), read('new.txt')]).toEqual(['agent\n', 'x\n'])
 })
+
+test('git info shows the branch, its distance to the remote, the uncommitted files, and the latest commits', async () => {
+  expect(await changes.info(dir)).toBeNull()
+  git('init', '-q', '-b', 'main')
+  expect(await changes.info(dir)).toEqual({ branch: 'main', head: null, upstream: null, files: [], commits: [] })
+  repo()
+  git('clone', '-q', '--bare', '.', join(root, 'remote.git')); git('remote', 'add', 'origin', join(root, 'remote.git'))
+  git('fetch', '-q'); git('branch', '-q', '-u', 'origin/main')
+  write('second.txt', 's\n'); git('add', 'second.txt'); git('commit', '-qm', 'second')
+  write('a new file.txt', 'x\n'); write('staged.txt', 's\n'); git('add', 'staged.txt'); write('old.txt', 'other\n'); rmSync(join(dir, 'mine.txt'))
+  const info = (await changes.info(dir))!
+  expect(info).toMatchObject({ branch: 'main', head: git('rev-parse', 'HEAD').slice(0, 7), upstream: { name: 'origin/main', ahead: 1, behind: 0 } })
+  expect(Object.fromEntries(info.files.map((f) => [f.path, f.status])))
+    .toEqual({ 'a new file.txt': 'added', 'staged.txt': 'added', 'old.txt': 'modified', 'mine.txt': 'deleted' })
+  expect(info.commits.map((c) => c.subject)).toEqual(['second', 'first'])
+  git('checkout', '-q', '--detach')
+  expect((await changes.info(dir))!.branch).toBeNull()
+})

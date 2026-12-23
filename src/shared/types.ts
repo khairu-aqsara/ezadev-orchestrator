@@ -259,6 +259,32 @@ export interface ChangeSet {
   files: FileChange[]
 }
 
+/** The state of the user's own repository. */
+export interface GitInfo {
+  /** Null when no branch is checked out. */
+  branch: string | null
+  /** Short hash of the current commit. Null before the first one. */
+  head: string | null
+  /** The remote branch that this one follows, and the commits that differ. */
+  upstream: { name: string; ahead: number; behind: number } | null
+  /** Uncommitted files. */
+  files: { path: string; status: 'added' | 'modified' | 'deleted' | 'conflict' }[]
+  /** The latest ones, newest first. */
+  commits: { hash: string; subject: string; date: string }[]
+}
+
+/** Output of the terminal of a project. */
+export interface TerminalOutput {
+  projectId: number
+  data: string
+  /** Number of characters since the start of the shell, including this output. */
+  end: number
+  ended: boolean
+}
+
+/** What the terminal showed before, and where the next output continues. */
+export interface TerminalStart { output: string; end: number }
+
 export interface Fonts { all: string[]; fixed: string[] }
 
 export type SettingsTab = 'appearance' | 'team' | 'tasks' | 'tools' | 'about'
@@ -321,6 +347,11 @@ export interface Api {
   signOff(taskId: number): Promise<void>
   /** Puts the files of a task back as they were before it. */
   undoTask(taskId: number): Promise<void>
+  /** Null when the project is not a git repository. */
+  gitInfo(projectId: number): Promise<GitInfo | null>
+  startTerminal(projectId: number, cols: number, rows: number): Promise<TerminalStart>
+  writeTerminal(projectId: number, data: string): Promise<void>
+  resizeTerminal(projectId: number, cols: number, rows: number): Promise<void>
   spending(): Promise<Spending>
   settings(): Promise<Settings>
   tools(): Promise<Tools>

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-const CHANNELS = ['changed', 'open', 'settings', 'sidebar', 'tab']
+const CHANNELS = ['changed', 'open', 'settings', 'sidebar', 'tab', 'terminal', 'tools']
 
 contextBridge.exposeInMainWorld('bridge', {
   call: (method: string, args: unknown[]) => ipcRenderer.invoke('api', method, args),

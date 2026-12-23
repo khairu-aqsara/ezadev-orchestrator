@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowUp, Bug, Check, DraftingCompass, FileText, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, SquareTerminal, Undo2, Wrench, X
+  ArrowUp, Bug, Check, DraftingCompass, FileText, GitBranch, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, SquareTerminal, Undo2, Wrench, X
 } from 'lucide-react'
-import type { Agent, Approval, DocumentKind, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
+import type { Agent, Approval, DocumentKind, GitInfo, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
 import { TokensButton } from './BoardPane.tsx'
 import { api } from './api.ts'
 import { ACCEPT, prepare, Sent, Uploads } from './Attachments.tsx'
 import type { Panel } from './App.tsx'
 import { Markdown } from './Markdown.tsx'
+import { branchName } from './Tools.tsx'
 import { AgentMark, Elapsed, lastLine, PHASES, RoleAvatar } from './visuals.tsx'
 
 export const DOCUMENTS: Record<DocumentKind, { name: string; icon: LucideIcon }> = {
@@ -31,9 +32,11 @@ interface Props {
   attempt(action: () => Promise<unknown>): Promise<void>
   onPanel(panel: Panel): void
   onTeam(): void
+  git: GitInfo | null | undefined
+  onTools(): void
 }
 
-export function Chat({ snapshot, project, solo, roles, agents, attempt, onPanel, onTeam }: Props) {
+export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onPanel, onTeam, onTools }: Props) {
   const { conversation, messages, documents, approvals, activeRuns, tasks, background } = snapshot
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<Upload[]>([])
@@ -163,6 +166,11 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, onPanel,
             <button type="button" className="agent-chip" title="Change the model" popoverTarget="orchestrator-model">
               <AgentMark agent={backup ?? agent} /><span className="ellipsis">{backup ? `${backup.label} · backup` : <>{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</>}</span><ChevronDown size={13} />
             </button>
+            {git && (
+              <button type="button" className="agent-chip branch-chip" title={`Branch ${branchName(git)}${git.files.length ? `, ${git.files.length} uncommitted` : ''}. Show or hide git and terminal (⌘J)`} onClick={onTools}>
+                <GitBranch size={13} /><span className="ellipsis">{branchName(git)}</span>{git.files.length > 0 && <i aria-label="Uncommitted files" />}
+              </button>
+            )}
             <button className="send" disabled={!draft.trim() && !files.length} aria-label="Send" title="Send"><ArrowUp size={18} strokeWidth={2.4} /></button>
           </div>
         </form>

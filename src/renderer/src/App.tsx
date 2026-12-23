@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { FolderPlus, PanelLeft, TriangleAlert, UsersRound, X } from 'lucide-react'
+import { FolderPlus, PanelLeft, PanelRight, TriangleAlert, UsersRound, X } from 'lucide-react'
 import type { Agent, DocumentKind, Project, Role, Snapshot } from '../../shared/types.ts'
 import { api, errorText } from './api.ts'
 import { BoardPane } from './BoardPane.tsx'
 import { Chat } from './Chat.tsx'
 import { Sidebar } from './Sidebar.tsx'
+import { Tools, useGit } from './Tools.tsx'
 import { Mark } from './visuals.tsx'
 
 export type Panel = { type: 'task'; id: number } | { type: 'document'; kind: DocumentKind } | { type: 'changes' } | { type: 'usage' } | null
@@ -20,6 +21,8 @@ export function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [selected, setSelected] = useState<number | null>(stored('conversation', 0) || null)
   const [sidebar, setSidebar] = useState(localStorage.getItem('sidebar') !== 'hidden')
+  const [tools, setTools] = useState(localStorage.getItem('tools') === 'shown')
+  const [toolsWidth, setToolsWidth] = useState(stored('toolsWidth', 400))
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [panel, setPanel] = useState<Panel>(null)
   const [error, setError] = useState<string | null>(null)
@@ -58,6 +61,11 @@ export function App() {
   }, [])
   useEffect(() => window.bridge.on('open', setSelected), [])
   useEffect(() => window.bridge.on('sidebar', () => setSidebar((s) => !s)), [])
+  // Without the focus on a field, the terminal takes it when it opens.
+  const toggleTools = useCallback(() => { (document.activeElement as HTMLElement | null)?.blur(); setTools((t) => !t) }, [])
+  useEffect(() => window.bridge.on('tools', toggleTools), [toggleTools])
+  useEffect(() => localStorage.setItem('tools', tools ? 'shown' : 'hidden'), [tools])
+  useEffect(() => localStorage.setItem('toolsWidth', String(toolsWidth)), [toolsWidth])
   useEffect(() => localStorage.setItem('sidebar', sidebar ? 'shown' : 'hidden'), [sidebar])
   useEffect(() => {
     setPanel(null)
@@ -89,18 +97,27 @@ export function App() {
     await loadProjects()
   })
 
-  const resize = (e: React.PointerEvent<HTMLDivElement>): void => {
-    const start = e.clientX, width = chatWidth, handle = e.currentTarget
+  const drag = (e: React.PointerEvent<HTMLDivElement>, onMove: (distance: number) => void): void => {
+    const start = e.clientX, handle = e.currentTarget
     handle.setPointerCapture(e.pointerId)
-    const limit = window.innerWidth - (sidebar ? 240 : 0) - 340
-    const move = (m: PointerEvent): void => setChatWidth(Math.max(360, Math.min(limit, width + m.clientX - start)))
+    const move = (m: PointerEvent): void => onMove(m.clientX - start)
     handle.addEventListener('pointermove', move)
     handle.addEventListener('pointerup', () => handle.removeEventListener('pointermove', move), { once: true })
   }
+  const resizeChat = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const limit = e.currentTarget.parentElement!.clientWidth - 340, width = Math.min(chatWidth, limit)
+    drag(e, (distance) => setChatWidth(Math.max(360, Math.min(limit, width + distance))))
+  }
+  const resizeTools = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const width = e.currentTarget.parentElement!.clientWidth
+    drag(e, (distance) => setToolsWidth(Math.max(300, Math.min(900, width - distance))))
+  }
   useEffect(() => localStorage.setItem('chatWidth', String(chatWidth)), [chatWidth])
 
+  const project = projects?.find((p) => p.conversations.some((c) => c.id === selected))
+  const git = useGit(project?.id)
   if (!projects) return null
-  const project = projects.find((p) => p.conversations.some((c) => c.id === selected))
+  const showTools = tools && project !== undefined
   // A conversation can have its own agent and model for the orchestrator.
   const members = roles.map((r) => (r.kind === 'orchestrator' ? { ...r, ...snapshot?.conversation.orchestrator } : r))
 
@@ -108,7 +125,7 @@ export function App() {
   const solo = snapshot?.tasks.length === 0 && !panel
 
   return (
-    <div className={`app ${sidebar ? '' : 'no-sidebar'}`} style={{ '--chat': `${chatWidth}px` } as React.CSSProperties}>
+    <div className={`app ${sidebar ? '' : 'no-sidebar'} ${showTools ? 'with-tools' : ''}`} style={{ '--chat': `${chatWidth}px`, '--tools': `${toolsWidth}px` } as React.CSSProperties}>
       <Sidebar
         projects={projects} roles={roles} selected={selected} hidden={!sidebar}
         onOpen={setSelected} onNew={newConversation} onAddProject={addProject} onTeam={team}
@@ -129,8 +146,8 @@ export function App() {
       <div className={`stage ${snapshot && project ? (solo ? 'solo' : 'split') : ''}`}>
       {snapshot && project ? (
         <>
-          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} onPanel={setPanel} onTeam={team} />
-          {!solo && <div className="splitter" onPointerDown={resize} />}
+          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} git={git.info} onPanel={setPanel} onTeam={team} onTools={toggleTools} />
+          {!solo && <div className="splitter" onPointerDown={resizeChat} />}
           {!solo && <BoardPane snapshot={snapshot} roles={members} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />}
         </>
       ) : (
@@ -146,9 +163,19 @@ export function App() {
         </main>
       )}
       </div>
+      {showTools && (
+        <div className="tools-pane">
+          <div className="splitter" onPointerDown={resizeTools} />
+          <Tools project={project} git={git} />
+        </div>
+      )}
       {/* Last, because a window drag area that comes later would cover it. */}
       <button className="icon sidebar-toggle" aria-label={sidebar ? 'Hide sidebar' : 'Show sidebar'} title={`${sidebar ? 'Hide' : 'Show'} sidebar (⌘B)`}
         aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}><PanelLeft size={17} /></button>
+      {project && (
+        <button className="icon tools-toggle" aria-label={tools ? 'Hide git and terminal' : 'Show git and terminal'} title={`${tools ? 'Hide' : 'Show'} git and terminal (⌘J)`}
+          aria-expanded={tools} onClick={toggleTools}><PanelRight size={17} /></button>
+      )}
     </div>
   )
 }

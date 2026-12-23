@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { isCovered } from '../shared/scope.ts'
-import type { ChangeSet, FileChange } from '../shared/types.ts'
+import type { ChangeSet, FileChange, GitInfo } from '../shared/types.ts'
 import type { RunChanges, Store } from './db.ts'
 
 /** Folders that a project without a .gitignore would otherwise add to each snapshot. */
@@ -314,6 +314,37 @@ export class Changes {
       for (let folder = dirname(path); folder !== '.'; folder = dirname(folder)) rmdirSync(join(root, folder))
     } catch {
       // The folder still has other files.
+    }
+  }
+
+  /** What the user would see with git status and git log. Null when the folder is not in a repository. */
+  async info(path: string): Promise<GitInfo | null> {
+    const status = await this.git(path, ['status', '--porcelain=v2', '--branch', '--no-renames', '-z'])
+      .catch((e: Error) => { if (/not a git repository/i.test(e.message)) return null; throw e })
+    if (status === null) return null
+    const lines = status.split('\0').filter(Boolean)
+    const header = (name: string): string | undefined => lines.find((l) => l.startsWith(`# branch.${name} `))?.slice(`# branch.${name} `.length)
+    const [branch, oid, upstream, counts] = ['head', 'oid', 'upstream', 'ab'].map(header)
+    const [ahead, behind] = (counts ?? '').split(' ').map((n) => Math.abs(Number(n)))
+    const born = oid !== undefined && oid !== '(initial)'
+    const log = born ? await this.git(path, ['log', '-5', '-z', '--no-show-signature', '--format=%h%x09%cI%x09%s']) : ''
+    return {
+      branch: branch === '(detached)' ? null : branch ?? null, head: born ? oid.slice(0, 7) : null,
+      // The counts are missing when the remote branch is gone.
+      upstream: upstream && counts ? { name: upstream, ahead, behind } : null,
+      files: lines.filter((l) => !l.startsWith('#')).map((l) => {
+        if (l[0] === '?') return { path: l.slice(2), status: 'added' }
+        const fields = l.split(' ')
+        const [staged, unstaged] = fields[1]
+        return {
+          path: fields.slice(l[0] === 'u' ? 10 : 8).join(' '),
+          status: l[0] === 'u' ? 'conflict' : unstaged === 'D' || (staged === 'D' && unstaged === '.') ? 'deleted' : staged === 'A' ? 'added' : 'modified'
+        }
+      }),
+      commits: log.split('\0').filter(Boolean).map((l) => {
+        const [hash, date, ...subject] = l.split('\t')
+        return { hash, date, subject: subject.join('\t') }
+      })
     }
   }
 

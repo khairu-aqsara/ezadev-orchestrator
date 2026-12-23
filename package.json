@@ -8,6 +8,7 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
+    "postinstall": "chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
@@ -19,6 +20,7 @@
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.118.1",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "node-pty": "^1.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -29,6 +31,7 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "ghostty-web": "0.4.0-next.42.gd38d376",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -47,7 +50,8 @@
       "out/**",
       "resources/**",
       "package.json",
-      "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+      "!node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+      "!node_modules/node-pty/{prebuilds/win32-*,third_party,deps,src}/**"
     ],
     "mac": {
       "target": "dir",

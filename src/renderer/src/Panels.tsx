@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity, Ban, Check, ChevronRight, CircleCheck, CircleX, ClipboardList, FileDiff, Gauge, Info, LoaderCircle, type LucideIcon, MessageCircleQuestion, MessageSquare,
   PackageCheck, Reply, ThumbsUp, Undo2, X
@@ -22,8 +22,15 @@ const RUN_STATES: Record<Run['status'], { name: string; icon: LucideIcon }> = {
   failed: { name: 'Failed', icon: CircleX }, cancelled: { name: 'Stopped', icon: Ban }
 }
 const time = (iso: string): string => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+/** With seconds, because an agent writes several responses in a minute, and with the day when that was not today. */
+const moment = (iso: string): string => {
+  const date = new Date(iso)
+  const day = date.toDateString() === new Date().toDateString() ? '' : `${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, `
+  return day + date.toLocaleTimeString('en-GB')
+}
 
-function Shell({ icon: Icon, title, onClose, children }: { icon: LucideIcon; title: string; onClose(): void; children: ReactNode }) {
+/** The head stays in place while the body scrolls. */
+function Shell({ icon: Icon, title, head, onClose, children }: { icon: LucideIcon; title: string; head?: ReactNode; onClose(): void; children: ReactNode }) {
   useEffect(() => {
     const close = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', close)
@@ -35,7 +42,8 @@ function Shell({ icon: Icon, title, onClose, children }: { icon: LucideIcon; tit
         <Icon size={16} className="muted-icon" /><h1 className="ellipsis">{title}</h1>
         <button className="icon" onClick={onClose} aria-label="Close" title="Close (Esc)"><X size={17} /></button>
       </header>
-      <div className="panel-body">{children}</div>
+      {head && <div className="panel-head">{head}</div>}
+      {children}
     </div>
   )
 }
@@ -43,13 +51,13 @@ function Shell({ icon: Icon, title, onClose, children }: { icon: LucideIcon; tit
 export function DocumentPanel({ conversationId, kind, onClose }: { conversationId: number; kind: DocumentKind; onClose(): void }) {
   const [text, setText] = useState('')
   useEffect(() => void api.readDocument(conversationId, kind).then(setText), [conversationId, kind])
-  return <Shell icon={DOCUMENTS[kind].icon} title={DOCUMENTS[kind].name} onClose={onClose}><Markdown text={text} /></Shell>
+  return <Shell icon={DOCUMENTS[kind].icon} title={DOCUMENTS[kind].name} onClose={onClose}><div className="panel-body"><Markdown text={text} /></div></Shell>
 }
 
 type Attempt = (action: () => Promise<unknown>) => Promise<void>
 
 export function ChangesPanel({ snapshot, attempt, onClose }: { snapshot: Snapshot; attempt: Attempt; onClose(): void }) {
-  return <Shell icon={FileDiff} title="Changes" onClose={onClose}><Changes snapshot={snapshot} attempt={attempt} /></Shell>
+  return <Shell icon={FileDiff} title="Changes" onClose={onClose}><div className="panel-body"><Changes snapshot={snapshot} attempt={attempt} /></div></Shell>
 }
 
 const percent = (part: number, whole: number): string => `${whole ? Math.round((part / whole) * 100) : 0}%`
@@ -61,7 +69,7 @@ export function UsagePanel({ usage, roles, agents, onClose }: { usage: UsageRow[
   const rows = usage.toSorted((a, b) => b.cost - a.cost || newTokens(b) - newTokens(a))
   return (
     <Shell icon={Gauge} title="Cost and tokens" onClose={onClose}>
-      <div className="usage">
+      <div className="panel-body"><div className="usage">
         <dl className="totals">
           <div className="main"><dt>Estimated cost</dt><dd>{money(cost)}</dd><dd>at API prices</dd></div>
           <div><dt>New tokens</dt><dd>{short(sum(newTokens))}</dd><dd>{short(sum((u) => u.outputTokens))} written</dd></div>
@@ -93,7 +101,7 @@ export function UsagePanel({ usage, roles, agents, onClose }: { usage: UsageRow[
           })}
         </ul>
         <p className="muted">New tokens are what the model read for the first time and what it wrote. Text from the cache costs only a small part. The tokens of a turn that was stopped or failed are missing. The cost is an estimate of the agents, and a subscription does not bill it.</p>
-      </div>
+      </div></div>
     </Shell>
   )
 }
@@ -103,10 +111,27 @@ export function TaskPanel({ taskId, snapshot, roles, agents, attempt, onSignOff,
   const [tab, setTab] = useState<'activity' | 'changes' | 'task'>('activity')
   // The snapshot changes whenever an agent does something.
   useEffect(() => void api.taskDetail(taskId).then(setDetail), [taskId, snapshot])
+  const body = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  const measure = (): void => { const el = body.current; if (el) atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }
+  // The latest response is at the bottom, so the view follows it until the user scrolls up.
+  useLayoutEffect(() => {
+    if (tab === 'activity' && atEnd.current && body.current) body.current.scrollTop = body.current.scrollHeight
+  }, [detail, tab])
+  // Another width wraps the text again and moves the end.
+  const loaded = detail !== null
+  useEffect(() => {
+    const el = body.current
+    if (!el || tab !== 'activity') return
+    const resized = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight })
+    resized.observe(el)
+    return () => resized.disconnect()
+  }, [loaded, tab])
   if (!detail) return null
   const { task, events, runs } = detail
-  return (
-    <Shell icon={ClipboardList} title={`T${task.seq} ${task.title}`} onClose={onClose}>
+  const show = (next: typeof tab): void => { atEnd.current = true; setTab(next) }
+  const head = (
+    <>
       <Track task={task} roles={roles} running={runs.at(-1)?.status === 'running'} named />
       {task.status === 'signoff' && (
         <div className="signoff-bar">
@@ -116,12 +141,18 @@ export function TaskPanel({ taskId, snapshot, roles, agents, attempt, onSignOff,
         </div>
       )}
       <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'activity'} onClick={() => setTab('activity')}><Activity size={14} />Activity</button>
-        <button role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}><FileDiff size={14} />Changes</button>
-        <button role="tab" aria-selected={tab === 'task'} onClick={() => setTab('task')}><ClipboardList size={14} />Task and history</button>
+        <button role="tab" aria-selected={tab === 'activity'} onClick={() => show('activity')}><Activity size={14} />Activity</button>
+        <button role="tab" aria-selected={tab === 'changes'} onClick={() => show('changes')}><FileDiff size={14} />Changes</button>
+        <button role="tab" aria-selected={tab === 'task'} onClick={() => show('task')}><ClipboardList size={14} />Task and history</button>
       </div>
+    </>
+  )
+  return (
+    <Shell icon={ClipboardList} title={`T${task.seq} ${task.title}`} head={head} onClose={onClose}>
+      {/* A run that the user opens or closes changes the height without a scroll. */}
+      <div key={tab} className="panel-body" ref={body} onScroll={measure} onClick={() => requestAnimationFrame(measure)}>
       {tab === 'activity' ? (
-        runs.length ? runs.toReversed().map((r, i) => <RunView key={r.id} run={r} roles={roles} agents={agents} open={i === 0} />)
+        runs.length ? runs.map((r, i) => <RunView key={r.id} run={r} roles={roles} agents={agents} open={i === runs.length - 1} />)
           : <p className="muted">Nobody has worked on this task yet.</p>
       ) : tab === 'changes' ? <Changes snapshot={snapshot} task={task} attempt={attempt} /> : (
         <>
@@ -148,6 +179,7 @@ export function TaskPanel({ taskId, snapshot, roles, agents, attempt, onSignOff,
           </div>
         </>
       )}
+      </div>
     </Shell>
   )
 }
@@ -167,10 +199,16 @@ function RunView({ run, roles, agents, open }: { run: Run & { items: RunItem[] }
         <span className={`run-state ${run.status}`}><State.icon size={14} />{State.name}{run.status === 'running' ? <Elapsed since={run.startedAt} /> : <time>{time(run.startedAt)}</time>}</span>
         {run.tokens > 0 && <span className="run-tokens" title={`${short(run.cachedTokens)} more from the cache, ${short(run.outputTokens)} written`}>{short(newTokens(run))} tokens</span>}
       </summary>
+      {run.items.map((item, i) => (
+        <Fragment key={item.id}>
+          {/* Tool calls belong to the response above them, and a thought to the response after it. */}
+          {(i === 0 || (item.kind !== 'tool' && run.items[i - 1].kind !== 'thought')) && <p className="response-time"><time dateTime={item.createdAt}>{moment(item.createdAt)}</time></p>}
+          {item.kind === 'tool'
+            ? <p className={`tool ${item.status}`}><ToolIcon text={item.text} size={14} /><code>{item.text}</code></p>
+            : <div className={item.kind}><Markdown text={item.text} /></div>}
+        </Fragment>
+      ))}
       {run.error && <p className="run-error"><CircleX size={14} /><span>{run.error}</span></p>}
-      {run.items.toReversed().map((i) => i.kind === 'tool'
-        ? <p key={i.id} className={`tool ${i.status}`}><ToolIcon text={i.text} size={14} /><code>{i.text}</code></p>
-        : <div key={i.id} className={i.kind}><Markdown text={i.text} /></div>)}
     </details>
   )
 }

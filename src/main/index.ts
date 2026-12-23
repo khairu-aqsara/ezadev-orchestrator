@@ -14,6 +14,7 @@ import { installedFonts } from './fonts.ts'
 import { BoardServer } from './mcp.ts'
 import { decide } from './policy.ts'
 import { DEFAULT_ROLES } from './team.ts'
+import { Terminals } from './terminals.ts'
 
 // Lets a test run use its own data folder.
 if (process.env.EZADEV_DATA_DIR) app.setPath('userData', process.env.EZADEV_DATA_DIR)
@@ -88,7 +89,8 @@ function setMenu(): void {
     ] },
     { role: 'fileMenu' }, { role: 'editMenu' },
     { label: 'View', submenu: [
-      { label: 'Show or Hide Sidebar', accelerator: 'Cmd+B', click: () => window?.webContents.send('sidebar') }, { type: 'separator' },
+      { label: 'Show or Hide Sidebar', accelerator: 'Cmd+B', click: () => window?.webContents.send('sidebar') },
+      { label: 'Show or Hide Git and Terminal', accelerator: 'Cmd+J', click: () => window?.webContents.send('tools') }, { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }
     ] },
     { role: 'windowMenu' }
@@ -121,6 +123,7 @@ async function start(): Promise<void> {
   })
   await boardServer.listen()
   void changes.recover()
+  const terminals = new Terminals(clean(env), (output) => window?.webContents.send('terminal', output))
   const attachments = new Attachments(join(data, 'attachments'))
   const agents = new LocalAgents({
     env, boardServer, probeDir: join(data, 'probe'), settings: () => store.settings(),
@@ -162,6 +165,12 @@ async function start(): Promise<void> {
   /** Both windows show roles and fonts. */
   const settingsChanged = (): void => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('settings'))
 
+  const projectPath = (id: number): string => {
+    const project = store.projects().find((p) => p.id === id)
+    if (!project) throw new Error('This project does not exist.')
+    return project.path
+  }
+
   const api: Api = {
     projects: async () => store.projects(),
     async addProject() {
@@ -174,6 +183,7 @@ async function start(): Promise<void> {
     async removeProject(id) {
       const project = store.projects().find((p) => p.id === id)
       for (const c of project?.conversations ?? []) await api.removeConversation(c.id)
+      terminals.close(id)
       store.removeProject(id)
       changes.removeProject(id)
     },
@@ -272,6 +282,10 @@ async function start(): Promise<void> {
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
     signOff: async (id) => engineRef.signOff(id),
     undoTask: (id) => engineRef.undoTask(id),
+    gitInfo: (projectId) => changes.info(projectPath(projectId)),
+    startTerminal: async (projectId, cols, rows) => terminals.start(projectId, projectPath(projectId), cols, rows),
+    writeTerminal: async (projectId, data) => terminals.write(projectId, data),
+    resizeTerminal: async (projectId, cols, rows) => terminals.resize(projectId, cols, rows),
     async spending() {
       const midnight = new Date(), weekAgo = new Date()
       midnight.setHours(0, 0, 0, 0)
@@ -301,6 +315,7 @@ async function start(): Promise<void> {
   })
   app.on('will-quit', () => {
     engineRef.shutdown()
+    terminals.closeAll()
     boardServer.close()
   })
   setMenu()

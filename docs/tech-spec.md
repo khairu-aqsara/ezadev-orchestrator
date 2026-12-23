@@ -8,6 +8,7 @@ renderer (React) --IPC--> main process
                             Board       tasks, status rules, documents
                             BoardServer MCP over HTTP on 127.0.0.1, one secret URL per agent run
                             LocalAgents one process per run, ACP over stdio
+                            Terminals   one login shell per project, for the user only
                             Policy      allows, denies, or asks for each tool call
 ```
 
@@ -45,6 +46,10 @@ renderer (React) --IPC--> main process
 | The orchestrator sets the checks once (`set_checks`). After that only the user changes them, and a list that the user emptied stays empty | The user does not have to configure a project, and keeps the last word |
 | One check run at a time in a project. Checks that fail while another task runs start again at once, and after a second failure when no other task runs | Measured: `php artisan test` failed 3 times next to another run of the same tests and passed alone. Each wait for a quiet project stopped the team for about 7 minutes |
 | No checks for a task whose recorded changes are all Markdown files in `docs/` | They cannot break the build. Markdown in other folders can be content that a test reads |
+| The terminal is `node-pty` in the main process and `ghostty-web` in the window (`src/main/terminals.ts`, `src/renderer/src/Terminal.tsx`). The shell goes on when the window does not show it, and the window gets the last output back | A command must not stop because the user opens another conversation. The full library of Ghostty has no stable interface for other apps |
+| `ghostty-web` is fixed to the pre-release `0.4.0-next.42.gd38d376` | Version 0.4.0 sends no mouse events to programs and cuts lines off at the right edge |
+| `postinstall` makes `spawn-helper` of `node-pty` executable | The package has it without that permission, and then no shell starts |
+| The window reads the git state every 5 seconds, and when the terminal goes quiet | Agents, the terminal, and other apps all change it |
 | Endless animations move only `transform` | Measured with 4 texts and 5 rings: an animated gradient made the window paint each frame, and a mask over a turning part cost 23% GPU |
 | With CodeGraph on, a hook (Claude Code) or a plugin (OpenCode, `resources/opencode-plugin`, for OpenCode 2) asks the app before each tool call, and the app refuses a code search until the agent used CodeGraph (`src/main/guard.ts`). The board refuses `create_tasks`, a handover, and a review without it | In 640 tool calls no agent used CodeGraph because of CLAUDE.md alone. Command Code reads hooks only from its settings files, so there only the board can refuse |
 | RTK rewrites commands through its own Claude hook, or through the plugin for OpenCode. Command Code gets an instruction | The app does not change the settings files of an agent |
