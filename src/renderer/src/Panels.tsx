@@ -52,27 +52,48 @@ export function ChangesPanel({ snapshot, attempt, onClose }: { snapshot: Snapsho
   return <Shell icon={FileDiff} title="Changes" onClose={onClose}><Changes snapshot={snapshot} attempt={attempt} /></Shell>
 }
 
+const percent = (part: number, whole: number): string => `${whole ? Math.round((part / whole) * 100) : 0}%`
+
 export function UsagePanel({ usage, roles, agents, onClose }: { usage: UsageRow[]; roles: Role[]; agents: Agent[]; onClose(): void }) {
-  const sum = (pick: (u: UsageRow) => number): string => short(usage.reduce((n, u) => n + pick(u), 0))
+  const sum = (pick: (u: UsageRow) => number): number => usage.reduce((n, u) => n + pick(u), 0)
+  const cost = sum((u) => u.cost), tokens = sum((u) => u.tokens), cached = sum((u) => u.cachedTokens)
+  const mostCost = Math.max(...usage.map((u) => u.cost)), mostTokens = Math.max(...usage.map((u) => u.tokens))
+  const rows = usage.toSorted((a, b) => b.cost - a.cost || newTokens(b) - newTokens(a))
   return (
     <Shell icon={Gauge} title="Cost and tokens" onClose={onClose}>
-      <table className="usage">
-        <thead><tr><th>Member</th><th>Agent and model</th><th>Runs</th><th>Cost</th><th>New</th><th>From cache</th><th>Written</th></tr></thead>
-        <tbody>
-          {usage.map((u) => {
+      <div className="usage">
+        <dl className="totals">
+          <div className="main"><dt>Estimated cost</dt><dd>{money(cost)}</dd><dd>at API prices</dd></div>
+          <div><dt>New tokens</dt><dd>{short(sum(newTokens))}</dd><dd>{short(sum((u) => u.outputTokens))} written</dd></div>
+          <div><dt>From cache</dt><dd>{short(cached)}</dd><dd>{percent(cached, tokens)} of all tokens</dd></div>
+          <div><dt>Runs</dt><dd>{sum((u) => u.runs)}</dd><dd>by {new Set(usage.map((u) => u.roleId)).size} members</dd></div>
+        </dl>
+        <div className="legend"><h3>By member and model</h3><span><i />New tokens</span><span><i className="cached" />From cache</span></div>
+        <ul>
+          {rows.map((u) => {
             const role = roles.find((r) => r.id === u.roleId)
             return (
-              <tr key={`${u.roleId} ${u.agentLabel} ${u.model}`}>
-                <td><span className="row"><RoleAvatar role={role} size={24} />{role?.name ?? u.roleId}</span></td>
-                <td><RunAgent run={u} agents={agents} /></td>
-                <td>{u.runs}</td><td><strong>{money(u.cost)}</strong></td><td>{short(newTokens(u))}</td><td>{short(u.cachedTokens)}</td><td>{short(u.outputTokens)}</td>
-              </tr>
+              <li key={`${u.roleId} ${u.agentLabel} ${u.model}`}>
+                <RoleAvatar role={role} size={38} />
+                <div className="who"><p><strong>{role?.name ?? u.roleId}</strong> <span>{u.runs} {u.runs === 1 ? 'run' : 'runs'}</span></p><RunAgent run={u} agents={agents} /></div>
+                <div className="measure">
+                  {/* Runs from before the app stored costs have none. */}
+                  <p>{u.cost > 0 ? <><strong>{money(u.cost)}</strong> <span>{percent(u.cost, cost)} of the cost</span></> : <span>Cost not reported</span>}</p>
+                  <div className="bar-track">{u.cost > 0 && <i style={{ width: `${(u.cost / mostCost) * 100}%` }} />}</div>
+                </div>
+                <div className="measure">
+                  <p><strong>{short(newTokens(u))}</strong> <span>new, {short(u.cachedTokens)} from cache, {short(u.outputTokens)} written</span></p>
+                  <div className="bar-track">
+                    <i style={{ width: `${(newTokens(u) / mostTokens) * 100}%` }} title={`${short(newTokens(u))} new tokens`} />
+                    {u.cachedTokens > 0 && <i className="cached" style={{ width: `${(u.cachedTokens / mostTokens) * 100}%` }} title={`${short(u.cachedTokens)} tokens from the cache`} />}
+                  </div>
+                </div>
+              </li>
             )
           })}
-        </tbody>
-        <tfoot><tr><td colSpan={2}>Total</td><td>{sum((u) => u.runs)}</td><td>{money(usage.reduce((n, u) => n + u.cost, 0))}</td><td>{sum(newTokens)}</td><td>{sum((u) => u.cachedTokens)}</td><td>{sum((u) => u.outputTokens)}</td></tr></tfoot>
-      </table>
-      <p className="muted">New counts what the model read for the first time and what it wrote. Text from the cache costs only a small part. The tokens of a turn that was stopped or failed are missing. The cost is an estimate of the agents at API prices. A subscription does not bill it.</p>
+        </ul>
+        <p className="muted">New tokens are what the model read for the first time and what it wrote. Text from the cache costs only a small part. The tokens of a turn that was stopped or failed are missing. The cost is an estimate of the agents, and a subscription does not bill it.</p>
+      </div>
     </Shell>
   )
 }
