@@ -58,12 +58,14 @@ button.icon:hover { color: var(--ink); background: color-mix(in srgb, var(--ink)
 .hue-green { --hue: var(--green); } .hue-amber { --hue: var(--amber); } .hue-pink { --hue: var(--pink); } .hue-gray { --hue: var(--gray); }
 .avatar { position: relative; flex: none; display: inline-grid; place-items: center; border-radius: 32%; color: var(--hue);
   background: color-mix(in srgb, var(--hue) 17%, var(--raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 24%, transparent); }
-@property --turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-.avatar.busy::after { content: ''; position: absolute; inset: -3px; border-radius: 36%; padding: 2px; background: conic-gradient(from var(--turn), transparent 25%, var(--hue));
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: turn 1.3s linear infinite; }
-@keyframes turn { to { --turn: 360deg; } }
-.shimmer { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 100% 0 / 250% 100%; background-clip: text; color: transparent; animation: shimmer 2.2s linear infinite; }
-@keyframes shimmer { to { background-position: -50% 0; } }
+.avatar:has(.ring) { isolation: isolate; }
+/* Only transforms move here, and the face covers the middle. A mask or an animated gradient costs much more on the GPU. */
+.ring { position: absolute; z-index: -1; inset: -3px; border-radius: 36%; overflow: hidden; }
+.ring i { position: absolute; inset: -25%; background: conic-gradient(transparent 25%, var(--hue)); animation: spin 1.3s linear infinite; }
+.ring::after { content: ''; position: absolute; inset: 2px; border: 1px solid var(--raised); border-radius: 34%; background: color-mix(in srgb, var(--hue) 17%, var(--raised)); }
+.shimmer { --veil: color-mix(in srgb, var(--behind, var(--surface)) 45%, transparent); position: relative; overflow: hidden; color: var(--ink); }
+.shimmer::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 300%; background: linear-gradient(90deg, var(--veil) 38%, transparent 50%, var(--veil) 62%); animation: shimmer 2.2s linear infinite; }
+@keyframes shimmer { from { transform: translateX(-66.7%); } }
 .elapsed { color: var(--muted); font-size: 11px; }
 .agent-mark { flex: none; display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 5px; font-size: 10.5px; font-weight: 700; line-height: 1; color: #fff; background: var(--gray); }
 img.agent-mark { background: none; object-fit: contain; }
@@ -228,7 +230,7 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .meta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; }
 .live { display: flex; gap: 7px; align-items: center; margin: 2px -12px -11px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; min-width: 0; color: var(--muted); }
-.live .shimmer { flex: 1; }
+.live .shimmer { flex: 1; --behind: var(--raised); }
 .track { display: flex; }
 .stop { position: relative; display: flex; align-items: center; }
 .stop + .stop::before { content: ''; width: 9px; height: 2px; background: var(--line); }
@@ -385,5 +387,5 @@ summary { list-style: none; display: flex; align-items: center; } summary::-webk
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::view-transition-group(*) { animation: none !important; transition: none !important; }
-  .shimmer { color: var(--muted); background: none; }
+  .shimmer { color: var(--muted); } .shimmer::after { content: none; }
 }

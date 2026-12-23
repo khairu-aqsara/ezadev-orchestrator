@@ -23,7 +23,7 @@ let undone: number[]
 let accept: boolean
 let calls: string[]
 let files: string[]
-let check: (command: string) => boolean
+let check: (command: string) => boolean | Promise<boolean>
 let permission: () => Promise<boolean>
 
 /** Plays an agent: each prompt of a role runs the next scripted turn of that role. */
@@ -83,7 +83,7 @@ function start(limits?: Limits): void {
       if (task) try { engine.signOff(task.id) } catch { /* The run is about to end. */ }
     },
     permission: () => permission(), attention: (_, a) => void calls.push(a.title),
-    check: async (command) => ({ ok: check(command), output: `output of ${command}`, seconds: 1 })
+    check: async (command) => ({ ok: await check(command), output: `output of ${command}`, seconds: 1 })
   }, limits)
 }
 
@@ -425,8 +425,50 @@ test('checks that fail next to another task run again alone, without a rejection
   await vi.waitFor(() => expect(store.tasks(conversation)[0].exclusive).toBe(true))
   b.open()
   await vi.waitFor(() => expect(phase()).toBe('finished'))
-  expect(thread(1)).toContain('failed next to other tasks: `unit`')
+  expect(thread(1)).toContain('failed twice next to other tasks: `unit`')
   expect(store.tasks(conversation).map((t) => t.rejections)).toEqual([0, 0])
+})
+
+test('checks that fail next to another task and then pass do not wait for that task', async () => {
+  const b = gated()
+  setChecks('lint', 'unit')
+  const ran: string[] = [], results = [true, false, true]
+  check = (command) => { ran.push(command); return results.shift() ?? true }
+  script = { orchestrator: [() => {}], implementor: [submit, b.turn] }
+  await runPlan(task({ gates: [], files: ['a.ts'] }), task({ gates: [], files: ['b.ts'] }))
+  await vi.waitFor(() => expect(statuses()).toEqual(['done', 'in_progress']))
+  expect(ran).toEqual(['lint', 'unit', 'unit'])
+  b.open()
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+})
+
+test('two tasks of a project never run their checks at the same moment', async () => {
+  setChecks('unit')
+  let now = 0, most = 0, total = 0
+  check = async () => {
+    most = Math.max(most, ++now); total++
+    await new Promise((r) => setTimeout(r, 20))
+    now--
+    return true
+  }
+  script = { orchestrator: [() => {}], implementor: [submit, submit, submit] }
+  await runPlan(...['a.ts', 'b.ts', 'c.ts'].map((f) => task({ gates: [], files: [f] })))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect([most, total]).toEqual([1, 3])
+})
+
+test.each([
+  [['docs/a.md', 'docs/decisions/b.md'], 0], [['docs/a.md', 'a.ts'], 1], [['README.md'], 1], [['docs/conf.py'], 1], [[], 1]
+])('a task that changed %j runs the checks %i times', async (paths, runs) => {
+  setChecks('unit')
+  let count = 0
+  check = () => { count++; return true }
+  touched = (role) => (role === 'implementor' ? paths : [])
+  script = { orchestrator: [() => {}], implementor: [submit], reviewer: [approve] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(count).toBe(runs)
+  expect(thread(1).includes('Not run, because')).toBe(runs === 0)
 })
 
 test('the orchestrator can switch the checks off for a task', async () => {

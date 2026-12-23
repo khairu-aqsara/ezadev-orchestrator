@@ -53,6 +53,8 @@ export interface Attention { title: string; body: string }
 const MAX_NUDGES = 2
 const ORCHESTRATOR_IDLE_MS = 10 * 60_000
 const HISTORY_MESSAGES = 40
+/** Documents that the checks of a project do not cover. A README or content of the app can be part of a test. */
+const DOCUMENT = /^docs\/.+\.md$/i
 /** Rejections that the orchestrator reads at the end of a request, to learn from them. */
 const SHOWN_REJECTIONS = 10
 const SHOWN_REASON = 400
@@ -73,6 +75,7 @@ interface ActiveTask {
   stopped: boolean
   /** An approval can still turn out not to count. */
   review: boolean
+  check?: boolean
 }
 
 interface OrchestratorSession {
@@ -179,7 +182,9 @@ export class Engine {
     const alone = ready.find((t) => t.exclusive)
     // Start nothing else, so that the project becomes quiet.
     if (alone) return this.hasRoom(alone, all) ? alone : undefined
-    return ready.find((t) => this.hasRoom(t, all))
+    // Two test runs at the same moment can use the same files or database.
+    const checking = [...this.activeTasks.values()].some((a) => a.projectId === projectId && a.check)
+    return ready.find((t) => !(checking && t.status === 'in_review' && t.unchecked) && this.hasRoom(t, all))
   }
 
   /**
@@ -246,7 +251,7 @@ export class Engine {
     }
     const step = `${task.id}:${chosen.id}`
     const role = this.withAgent(step, chosen)
-    const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false, review }
+    const active: ActiveTask = { projectId, conversationId: task.conversationId, refused: [], handle: null, stopped: false, review, check: purpose === 'check' }
     if (purpose === 'work') this.touched.delete(task.id)
     this.activeTasks.set(task.id, active)
     this.store.updateTask(task.id, { parked: false, ...(purpose === 'work' && { status: 'in_progress' as const }) })
@@ -314,8 +319,20 @@ export class Engine {
     return after.status !== waiting || after.gateIndex !== before.gateIndex || after.exclusive !== before.exclusive
   }
 
+  /** Whether all recorded work on a task changed documents only. */
+  private onlyDocuments(task: Task): boolean {
+    const changes = new Map(this.store.changes(task.conversationId).map((c) => [c.runId, c]))
+    const work = this.store.taskRuns(task.id).filter((r) => r.purpose === 'work').map((r) => changes.get(r.id))
+    // Without a full record nobody knows what changed.
+    return work.every((c) => c?.end) && work.some((c) => c!.paths.length) && work.every((c) => c!.paths.every((p) => DOCUMENT.test(p)))
+  }
+
   /** Runs the check commands of the project on a handed over task. */
   private async check(task: Task, active: ActiveTask, runId: number): Promise<void> {
+    if (this.onlyDocuments(task)) {
+      this.store.addEvent(task.id, 'Project checks', 'system', 'Not run, because the task changed only Markdown files in docs/.')
+      return this.board.finishChecks(task, [])
+    }
     const { path, checks } = this.store.projectOf(task.conversationId)
     const abort = new AbortController()
     const stop = (): void => abort.abort()
@@ -323,18 +340,28 @@ export class Engine {
     // A check can change files too, for example a formatter.
     await this.changes.begin(runId, task.conversationId)
     const results: (CheckResult & { command: string })[] = []
-    for (const command of task.runChecks ? checks ?? [] : []) {
-      if (active.stopped) return
+    const run = async (command: string): Promise<CheckResult> => {
       const item = this.store.addRunItem(runId, 'tool', command, null, 'in_progress')
       this.hooks.changed(task.conversationId)
       const result = await this.hooks.check(command, path, abort.signal)
       this.store.updateRunItem(item, command, result.ok ? 'completed' : 'failed')
-      results.push({ command, ...result })
+      return result
     }
+    for (const command of task.runChecks ? checks ?? [] : []) {
+      if (active.stopped) return
+      results.push({ command, ...(await run(command)) })
+    }
+    // Another task that ran at the same moment can be the cause, so the assignee gets no blame yet.
+    const disturbed = (): boolean => !active.stopped && !task.exclusive && results.some((r) => !r.ok) && this.store.filesAround(runId).others.length > 0
+    // Often a member ran the same tests at that moment. A second try costs less than a wait for all other tasks.
+    if (disturbed())
+      for (const r of results.filter((r) => !r.ok)) {
+        if (active.stopped) return
+        Object.assign(r, await run(r.command))
+      }
     if (active.stopped) return
-    // Unfinished work of a task that ran at the same moment can be the cause, so the assignee gets no blame yet.
-    if (!task.exclusive && results.some((r) => !r.ok) && this.store.filesAround(runId).others.length) {
-      this.store.addEvent(task.id, 'Project checks', 'system', `Run again when no other task runs, because this failed next to other tasks: ${results.filter((r) => !r.ok).map((r) => `\`${r.command}\``).join(', ')}`)
+    if (disturbed()) {
+      this.store.addEvent(task.id, 'Project checks', 'system', `Run again when no other task runs, because this failed twice next to other tasks: ${results.filter((r) => !r.ok).map((r) => `\`${r.command}\``).join(', ')}`)
       this.store.updateTask(task.id, { exclusive: true })
     } else this.board.finishChecks(task, results)
   }

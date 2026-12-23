@@ -25,8 +25,9 @@ function look(role: Role | undefined): [LucideIcon, string] {
 export function RoleAvatar({ role, size = 28, busy = false }: { role: Role | undefined; size?: number; busy?: boolean }) {
   const [Icon, hue] = look(role)
   return (
-    <span className={`avatar hue-${hue} ${busy ? 'busy' : ''}`} style={{ width: size, height: size }} title={role?.name}>
+    <span className={`avatar hue-${hue}`} style={{ width: size, height: size }} title={role?.name}>
       <Icon size={Math.round(size * 0.56)} strokeWidth={2} />
+      {busy && <span className="ring"><i /></span>}
     </span>
   )
 }
