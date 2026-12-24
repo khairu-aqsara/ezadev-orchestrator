@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronRight, Folder, FolderOpen, FolderPlus, Settings2, SquarePen, Trash2, UsersRound, X } from 'lucide-react'
+import { ChevronRight, Folder, FolderOpen, FolderPlus, Settings, Settings2, SquarePen, Trash2, UsersRound, X } from 'lucide-react'
 import type { Project, Role, Spending } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { Mark, money, PHASES, RoleAvatar, short } from './visuals.tsx'
@@ -8,9 +8,12 @@ interface Props {
   projects: Project[]
   roles: Role[]
   selected: number | null
+  /** The project whose settings are open. */
+  configured: number | undefined
   hidden: boolean
   onOpen(id: number): void
   onNew(projectId: number): void
+  onConfigure(projectId: number): void
   onAddProject(): void
   onTeam(): void
   onSettings(): void
@@ -24,7 +27,7 @@ function age(iso: string): string {
   return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function Sidebar({ projects, roles, selected, hidden, onOpen, onNew, onAddProject, onTeam, onSettings, onRemove }: Props) {
+export function Sidebar({ projects, roles, selected, configured, hidden, onOpen, onNew, onConfigure, onAddProject, onTeam, onSettings, onRemove }: Props) {
   const [closed, setClosed] = useState<Set<number>>(new Set())
   const toggle = (id: number): void => setClosed((old) => {
     const next = new Set(old)
@@ -52,6 +55,7 @@ export function Sidebar({ projects, roles, selected, hidden, onOpen, onNew, onAd
                 </button>
                 <button className="icon hover-only" title="Remove project from the list" aria-label={`Remove ${p.name} from the list`}
                   onClick={() => confirm(`Remove "${p.name}" and all its conversations from the app?\nThe files in the project folder stay as they are.`) && onRemove(() => api.removeProject(p.id))}><X size={14} /></button>
+                <button className={`icon ${p.id === configured ? 'active' : ''}`} title="Project settings" aria-label={`Settings of ${p.name}`} onClick={() => onConfigure(p.id)}><Settings size={15} /></button>
                 <button className="icon" title="New conversation" aria-label={`New conversation in ${p.name}`} onClick={() => onNew(p.id)}><SquarePen size={15} /></button>
               </header>
               {!isClosed && p.conversations.map((c) => {

@@ -5,6 +5,7 @@ import type { Agent, DocumentKind, Project, Role, Snapshot } from '../../shared/
 import { api, errorText } from './api.ts'
 import { BoardPane } from './BoardPane.tsx'
 import { Chat } from './Chat.tsx'
+import { ProjectSettings } from './ProjectSettings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { Tools, useGit } from './Tools.tsx'
 import { Mark } from './visuals.tsx'
@@ -20,6 +21,8 @@ export function App() {
   const [roles, setRoles] = useState<Role[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
   const [selected, setSelected] = useState<number | null>(stored('conversation', 0) || null)
+  /** The project whose settings lie over the conversation. */
+  const [configured, setConfigured] = useState<number | null>(null)
   const [sidebar, setSidebar] = useState(localStorage.getItem('sidebar') !== 'hidden')
   const [tools, setTools] = useState(localStorage.getItem('tools') === 'shown')
   const [toolsWidth, setToolsWidth] = useState(stored('toolsWidth', 400))
@@ -60,7 +63,10 @@ export function App() {
     load()
     return window.bridge.on('settings', load)
   }, [])
-  useEffect(() => window.bridge.on('open', setSelected), [])
+  const open = useCallback((id: number) => { setConfigured(null); setSelected(id) }, [])
+  useEffect(() => window.bridge.on('open', open), [open])
+  // The app sends no notification about the conversation that the user sees.
+  useEffect(() => void api.view(configured === null ? selected : null), [configured, selected])
   useEffect(() => window.bridge.on('sidebar', () => setSidebar((s) => !s)), [])
   // Without the focus on a field, the terminal takes it when it opens.
   const toggleTools = useCallback(() => { (document.activeElement as HTMLElement | null)?.blur(); setTools((t) => !t) }, [])
@@ -89,13 +95,13 @@ export function App() {
     const empty = projects?.find((p) => p.id === projectId)?.conversations.find((c) => !c.title)
     const id = empty?.id ?? (await api.createConversation(projectId))
     await loadProjects()
-    setSelected(id)
+    open(id)
   })
   const addProject = () => attempt(async () => {
     const project = await api.addProject()
     if (!project) return
     await loadProjects()
-    setSelected(project.conversations[0]?.id ?? (await api.createConversation(project.id)))
+    open(project.conversations[0]?.id ?? (await api.createConversation(project.id)))
     await loadProjects()
   })
 
@@ -117,9 +123,11 @@ export function App() {
   useEffect(() => localStorage.setItem('chatWidth', String(chatWidth)), [chatWidth])
 
   const project = projects?.find((p) => p.conversations.some((c) => c.id === selected))
-  const git = useGit(project?.id)
+  const page = projects?.find((p) => p.id === configured)
+  const shownProject = page ?? project
+  const git = useGit(shownProject?.id)
   if (!projects) return null
-  const showTools = tools && project !== undefined
+  const showTools = tools && shownProject !== undefined
   // A conversation can have its own agent and model for the orchestrator.
   const members = roles.map((r) => (r.kind === 'orchestrator' ? { ...r, ...snapshot?.conversation.orchestrator } : r))
 
@@ -129,8 +137,8 @@ export function App() {
   return (
     <div className={`app ${sidebar ? '' : 'no-sidebar'} ${showTools ? 'with-tools' : ''}`} style={{ '--chat': `${chatWidth}px`, '--tools': `${toolsWidth}px` } as React.CSSProperties}>
       <Sidebar
-        projects={projects} roles={roles} selected={selected} hidden={!sidebar}
-        onOpen={setSelected} onNew={newConversation} onAddProject={addProject} onTeam={team}
+        projects={projects} roles={roles} selected={page ? null : selected} configured={page?.id} hidden={!sidebar}
+        onOpen={open} onNew={newConversation} onConfigure={setConfigured} onAddProject={addProject} onTeam={team}
         onSettings={() => attempt(() => api.openSettings('appearance'))}
         onRemove={(action) => attempt(async () => {
           await action()
@@ -145,7 +153,7 @@ export function App() {
           <button className="icon" aria-label="Close" onClick={() => setError(null)}><X size={15} /></button>
         </div>
       )}
-      <div className={`stage ${snapshot && project ? (solo ? 'solo' : 'split') : ''}`}>
+      <div className={`stage ${snapshot && project ? (solo ? 'solo' : 'split') : ''}`} inert={!!page}>
       {snapshot && project ? (
         <>
           <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} git={git.info} onPanel={setPanel} onTeam={team} onTools={toggleTools} />
@@ -165,16 +173,17 @@ export function App() {
         </main>
       )}
       </div>
+      {page && <div className="stage"><ProjectSettings key={page.id} project={page} onChange={loadProjects} onClose={() => setConfigured(null)} attempt={attempt} /></div>}
       {showTools && (
         <div className="tools-pane">
           <div className="splitter" onPointerDown={resizeTools} />
-          <Tools project={project} git={git} />
+          <Tools project={shownProject} git={git} />
         </div>
       )}
       {/* Last, because a window drag area that comes later would cover it. */}
       <button className="icon sidebar-toggle" aria-label={sidebar ? 'Hide sidebar' : 'Show sidebar'} title={`${sidebar ? 'Hide' : 'Show'} sidebar (⌘B)`}
         aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}><PanelLeft size={17} /></button>
-      {project && (
+      {shownProject && (
         <button className="icon tools-toggle" aria-label={tools ? 'Hide git and terminal' : 'Show git and terminal'} title={`${tools ? 'Hide' : 'Show'} git and terminal (⌘J)`}
           aria-expanded={tools} onClick={toggleTools}><PanelRight size={17} /></button>
       )}

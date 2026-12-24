@@ -345,7 +345,7 @@ export class Board {
         const refused = commands.find((c: string) => c.includes('\n') || isRiskyCommand(c))
         if (refused) throw new BoardError(`"${refused}" cannot be a check. Use one line for each command, and nothing that publishes or destroys.`)
         this.store.saveChecks(id, commands)
-        this.store.addMessage(a.conversationId, 'system', `The orchestrator set the project checks: ${commands.map((c: string) => `\`${c}\``).join(', ')}. You can change them in Settings, Tasks.`)
+        this.store.addMessage(a.conversationId, 'system', `The orchestrator set the project checks: ${commands.map((c: string) => `\`${c}\``).join(', ')}. You can change them in the settings of the project, next to its name in the sidebar.`)
         return 'Saved.'
       }
     },
@@ -358,7 +358,7 @@ export class Board {
         if (lessons.includes(lesson)) throw new BoardError('The list has this lesson already.')
         if (lessons.length >= MAX_LESSONS) throw new BoardError(`The list is full. First call remove_lesson for the one that helps least.\n${this.lessons(a.conversationId)}`)
         this.store.saveLessons(id, [...lessons, lesson])
-        this.store.addMessage(a.conversationId, 'system', `New lesson for this project: ${lesson} You can change the lessons in Settings, Tasks.`)
+        this.store.addMessage(a.conversationId, 'system', `New lesson for this project: ${lesson} You can change the lessons in the settings of the project, next to its name in the sidebar.`)
         return 'Saved.'
       }
     },

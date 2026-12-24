@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Columns3, Info, Palette, RotateCw, TriangleAlert, UsersRound, Wrench, X, type LucideIcon } from 'lucide-react'
-import type { Agent, Choice, Fonts, Project, Role, Settings, SettingsTab, Tools } from '../../shared/types.ts'
+import type { Agent, Choice, Fonts, Role, Settings, SettingsTab, Tools } from '../../shared/types.ts'
 import icon from '../../../build/icon.svg'
 import { author, version } from '../../../package.json'
 import { api, errorText } from './api.ts'
@@ -21,7 +21,6 @@ const FONTS = [
 ] as const
 const SIZES = [12, 13, 14, 15, 16, 18]
 const LIMITS = [1, 2, 3, 4, 5, 6]
-const RULES = { command: 'Exact command', tool: 'Tool', folder: 'Edits in this folder' }
 
 export function SettingsWindow({ first }: { first: SettingsTab }) {
   const [tab, setTab] = useState(first)
@@ -66,7 +65,7 @@ export function SettingsWindow({ first }: { first: SettingsTab }) {
             <header className="bar drag"><div className="titles"><h1>{TABS[tab].name}</h1></div></header>
             <div className="team-body">
               {tab === 'appearance' && <Appearance settings={settings} change={change} />}
-              {tab === 'tasks' && <Tasks settings={settings} change={change} attempt={attempt} />}
+              {tab === 'tasks' && <Tasks settings={settings} change={change} />}
               {tab === 'tools' && <ToolsTab settings={settings} change={change} attempt={attempt} />}
               {tab === 'about' && <About />}
             </div>
@@ -159,17 +158,8 @@ function ToolsTab({ settings, change, attempt }: TabProps & { attempt(action: ()
   )
 }
 
-function Tasks({ settings, change, attempt }: TabProps & { attempt(action: () => Promise<unknown>): Promise<void> }) {
-  const [projects, setProjects] = useState<Project[]>([])
-  const load = useCallback(async () => setProjects(await api.projects()), [])
-  useEffect(() => {
-    void load()
-    // The user can add a project in the main window while this one is open.
-    window.addEventListener('focus', load)
-    return () => window.removeEventListener('focus', load)
-  }, [load])
+function Tasks({ settings, change }: TabProps) {
   return (
-    <>
     <section className="group">
       <div className="setting">
         <span><strong>Tasks at the same time</strong><small>Highest number for each project. 1 runs tasks one after another.</small></span>
@@ -177,58 +167,6 @@ function Tasks({ settings, change, attempt }: TabProps & { attempt(action: () =>
       </div>
       <p className="setting-note">Tasks run together only when they change different files. A task that needs a file of another task waits until that task is done. More tasks at once use up your agent limits faster.</p>
     </section>
-    {projects.length > 0 && (
-      <section className="group checks">
-        <p className="setting-note">Checks are commands that the app runs in the project folder when a member hands over a task, for example a type check and the tests. Write one command per line. When a command fails, the task goes back to the member with the output. The orchestrator fills this in with the first request of a project and never changes it afterwards.</p>
-        {projects.map((p) => ({ ...p, checks: p.checks ?? [], unset: !p.checks })).map((p) => (
-          <label key={p.id} className="setting">
-            <span><strong>{p.name}</strong><small className="ellipsis" title={p.path}>{p.path}</small></span>
-            <textarea key={p.checks.join('\n')} rows={Math.max(2, p.checks.length)} defaultValue={p.checks.join('\n')} placeholder={p.unset ? 'The orchestrator sets them' : 'No checks'} spellCheck={false} aria-label={`Checks for ${p.name}`}
-              onBlur={(e) => {
-                const checks = e.target.value.split('\n').map((c) => c.trim()).filter(Boolean)
-                // A blur without an edit must not write an old text over newer checks.
-                if (checks.join('\n') !== p.checks.join('\n')) void attempt(() => api.saveChecks(p.id, checks).then(load))
-              }} />
-          </label>
-        ))}
-      </section>
-    )}
-    {projects.length > 0 && (
-      <section className="group checks">
-        <p className="setting-note">Lessons are facts about a project that every member reads in every task. The orchestrator adds one when a rejection or your correction shows something that a later request needs. Write one lesson per line. Remove a line that is wrong, because a wrong lesson misleads the whole team.</p>
-        {projects.map((p) => (
-          <label key={p.id} className="setting">
-            <span><strong>{p.name}</strong><small className="ellipsis" title={p.path}>{p.path}</small></span>
-            <textarea key={p.lessons.join('\n')} rows={2} className="lessons" defaultValue={p.lessons.join('\n')} placeholder="No lessons yet" aria-label={`Lessons for ${p.name}`}
-              onBlur={(e) => {
-                const lessons = e.target.value.split('\n').map((l) => l.trim()).filter(Boolean)
-                if (lessons.join('\n') !== p.lessons.join('\n')) void attempt(() => api.saveLessons(p.id, lessons).then(load))
-              }} />
-          </label>
-        ))}
-      </section>
-    )}
-    {projects.length > 0 && (
-      <section className="group checks">
-        <p className="setting-note">Always allowed lists what members do without a question, because you chose “Always allow”. Remove a line, and the app asks again.</p>
-        {projects.map((p) => (
-          <div key={p.id} className="setting">
-            <span><strong>{p.name}</strong><small className="ellipsis" title={p.path}>{p.path}</small></span>
-            {p.allowed.length ? (
-              <ul className="allowed">
-                {p.allowed.map((rule) => (
-                  <li key={`${rule.kind} ${rule.value}`}>
-                    <span><small>{RULES[rule.kind]}</small><code>{rule.value}</code></span>
-                    <button className="icon" aria-label={`Remove ${rule.value}`} title="Remove" onClick={() => void attempt(() => api.removeAllowed(p.id, rule).then(load))}><X size={14} /></button>
-                  </li>
-                ))}
-              </ul>
-            ) : <small>Nothing yet</small>}
-          </div>
-        ))}
-      </section>
-    )}
-    </>
   )
 }
 

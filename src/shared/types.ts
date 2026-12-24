@@ -371,6 +371,8 @@ export interface Api {
   removeAllowed(projectId: number, rule: AllowRule): Promise<void>
   createConversation(projectId: number): Promise<number>
   removeConversation(id: number): Promise<void>
+  /** Tells which conversation the user sees. */
+  view(conversationId: number | null): Promise<void>
   snapshot(conversationId: number): Promise<Snapshot>
   taskDetail(taskId: number): Promise<TaskDetail>
   readDocument(conversationId: number, kind: DocumentKind): Promise<string>

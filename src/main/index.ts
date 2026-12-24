@@ -60,7 +60,7 @@ function openSettings(tab: SettingsTab): void {
   settingsWindow.on('closed', () => (settingsWindow = null))
 }
 
-/** The conversation that the main window shows. */
+/** The conversation that the user sees in the main window. */
 let viewed: number | null = null
 /** Keeps a notification alive until the user reacts, or a click on it does nothing. */
 const notifications = new Set<Notification>()
@@ -216,10 +216,10 @@ async function start(): Promise<void> {
       store.removeConversation(id)
       attachments.remove(id)
     },
+    view: async (id) => { viewed = id },
     async snapshot(id) {
       const conversation = store.conversation(id)
       if (!conversation) throw new Error('This conversation does not exist.')
-      viewed = id
       return {
         conversation, messages: store.messages(id), tasks: store.tasks(id), events: store.recentEvents(id), activeRuns: store.activeRuns(id).map((r) => ({ ...r, ...engineRef.commandsOf(r.taskId) })),
         approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, covered: __, ...a }) => a),

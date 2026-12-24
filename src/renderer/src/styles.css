@@ -104,7 +104,9 @@ img.agent-mark { background: none; object-fit: contain; }
   .app.with-tools, .app.with-tools.no-sidebar { grid-template-columns: 240px minmax(0, 1fr); } .app.with-tools.no-sidebar { grid-template-columns: 0 minmax(0, 1fr); }
   .tools-pane { position: fixed; z-index: 6; inset: 0 0 0 auto; width: min(var(--tools), 100vw - 620px); background: light-dark(#e4eaeb, #11181a); box-shadow: var(--lift); } .tools { padding-left: 8px; } .tools-pane .splitter { left: 0; }
 }
-.stage { margin: 8px 8px 8px 0; border-radius: 13px; overflow: hidden; transition: margin .22s ease-out, border-radius .22s ease-out; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); display: grid; min-height: 0; }
+.stage { grid-area: 1 / 2; margin: 8px 8px 8px 0; border-radius: 13px; overflow: hidden; transition: margin .22s ease-out, border-radius .22s ease-out; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); display: grid; min-height: 0; }
+/* Under the settings of a project. It keeps its place, so the chat does not lose its scroll position. */
+.stage[inert] { visibility: hidden; }
 .stage.split { grid-template-columns: min(var(--chat), 100% - 341px) 1px minmax(0, 1fr); }
 .bar { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); }
 .bar .titles { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; }
@@ -133,6 +135,7 @@ img.agent-mark { background: none; object-fit: contain; }
 .conversation:hover .hover-only, .conversation:focus-within .hover-only { display: inline-flex; }
 .conversation:hover .age, .conversation:focus-within .age { display: none; }
 .project .hover-only { opacity: 0; }
+.project .icon.active { color: var(--accent); }
 .project:hover .hover-only, .hover-only:focus-visible { opacity: 1; }
 .phase-icon { display: grid; color: var(--gray); }
 .phase-icon.running { color: var(--blue); } .phase-icon.paused { color: var(--amber); } .phase-icon.finished { color: var(--green); }
@@ -432,10 +435,10 @@ summary + .response-time { margin-top: 4px; }
 .switch { flex: none; appearance: none; width: 38px; height: 22px; margin: 2px 0 0; border-radius: 11px; background: color-mix(in srgb, var(--ink) 22%, transparent); transition: background .15s; }
 .switch::before { content: ''; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: translate .15s; }
 .switch:checked { background: var(--accent); } .switch:checked::before { translate: 16px 0; } .switch:disabled { opacity: .45; }
-.checks { margin-top: 18px; } .checks .setting-note { padding-top: 14px; }
-.checks .lessons { field-sizing: content; min-height: 54px; font-family: inherit; }
-.checks textarea { flex: none; width: 340px; resize: vertical; padding: 8px 11px; font-family: var(--code-font); font-size: 12px; line-height: 1.5; border: 1px solid var(--line); border-radius: 9px; background: var(--board); }
-.allowed { flex: none; width: 340px; margin: 0; padding: 0; list-style: none; }
+.setting.stacked { display: block; } .setting.stacked > span { display: block; } .setting.stacked > span small { max-width: 580px; }
+.stacked textarea { display: block; width: 100%; margin-top: 10px; field-sizing: content; min-height: 54px; max-height: 260px; resize: none; padding: 8px 11px; font-size: 12px; line-height: 1.5; border: 1px solid var(--line); border-radius: 9px; background: var(--board); }
+.stacked textarea.code { font-family: var(--code-font); } .stacked > small { margin-top: 10px; } .setting .project-path { overflow-wrap: anywhere; user-select: text; }
+.allowed { margin: 10px 0 0; padding: 0; list-style: none; }
 .allowed li { display: flex; align-items: center; gap: 8px; } .allowed li + li { margin-top: 8px; }
 .allowed li > span { flex: 1; min-width: 0; } .allowed code { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; } .allowed .icon { flex: none; }
 .setting-note { padding: 0 16px 14px; max-width: 580px; color: var(--muted); }
