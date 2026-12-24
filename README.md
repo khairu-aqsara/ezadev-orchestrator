@@ -1,6 +1,6 @@
 # Ezadev Orchestrator
 
-A macOS app that runs the coding agents you already have as one software team. You talk to one orchestrator. It plans the work, gives each task to the right agent, and brings the result back for your sign-off.
+A desktop app that runs the coding agents you already have as one software team. You talk to one orchestrator. It plans the work, gives each task to the right agent, and brings the result back for your sign-off.
 
 ![Live view: an analyst, an architect, a database engineer, and an implementor work at the same time, while a reviewer and a tester check finished tasks](docs/demo.gif)
 
@@ -12,6 +12,12 @@ A macOS app that runs the coding agents you already have as one software team. Y
 - **I already pay for AI.** This app uses the AI subscriptions I have, so the orchestrator costs me nothing extra.
 - **Different work needs different agents.** I want many AI agents, each with its own purpose: one plans, one builds, another reviews, another tests.
 - **Software needs a real process.** The team follows the software development life cycle (SDLC): requirements, design, implementation, review, testing, and sign-off.
+
+## Bring your own agents
+
+**The app does not install any AI agent or tool, and it does not sell you one.** It looks for the agents that are already on your computer and uses them as they are: your sign-in, your models, your `CLAUDE.md` or `AGENTS.md`, and your MCP servers. It works with Claude Code, OpenCode, and Command Code. One of them is enough, and you can mix all three.
+
+The same goes for the optional tools below. If one is missing, the app shows you the command to install it, and running it is up to you.
 
 ## How it works
 
@@ -32,13 +38,26 @@ The team has an orchestrator, analyst, architect, database engineer, implementor
 - **Project settings:** each project has its own checks, lessons for the team, and permission rules.
 - **Usage:** see the tokens and estimated cost of each request. The cost is calculated at API prices, so it is not what your subscription charges.
 - **Git and terminal:** see the branch, uncommitted files, and latest commits next to a terminal in the project folder.
-- **Your own instructions:** everything the agents are told is in Markdown files that you can replace.
+- **Your own instructions:** the app's instructions for the agents are in Markdown files that you can replace.
+
+### Works with the tools I use
+
+All three are optional and off until you set them up.
+
+- **[CodeGraph](https://github.com/colbymchenry/codegraph):** an index of your code. When it is on, agents must look there before they search or open files, so they spend fewer tokens wandering around. The orchestrator asks you before it indexes a project.
+- **[RTK](https://github.com/rtk-ai/rtk):** shortens the output of shell commands before the agent reads it, which saves tokens. Command Code gets it as an instruction only.
+- **LLM wiki:** a folder of Markdown notes that your agents read and write, so they remember what happened last week. Describe your wiki or journal in your own `CLAUDE.md` or `AGENTS.md`, then choose its folder in **Settings → Tasks → Notes folder**. The orchestrator can then write there for the whole team.
+
+## What you will not find here
+
+- **Git worktrees.** I don't love them. They use more tokens and eat my storage, and my disk is already on a strict diet of `node_modules`. Here the whole team shares one folder, and tasks that need the same file take turns. Like a shared kitchen, but with someone who checks who is using the stove.
+- **A sandbox.** I work on my own things, on my own Mac, so the only person I need protection from is me, and no sandbox is that good. If your project is not your own, or you do not trust the code in it, read [Safety and privacy](#safety-and-privacy) first.
 
 ## Install
 
 There is no download yet, so you build the app from the source. You need:
 
-- macOS. I build and use it on Apple silicon and have not tested it on Intel.
+- macOS, Linux, or Windows. I have only tested it on a Mac with Apple silicon, so read [Linux and Windows](#linux-and-windows) first if you use one of those.
 - [Node.js](https://nodejs.org) 22.13 or later, and [pnpm](https://pnpm.io). I use Node.js 22.23 and pnpm 12.29.
 - At least one of these agents, installed and signed in:
 
@@ -48,7 +67,7 @@ There is no download yet, so you build the app from the source. You need:
 | [OpenCode](https://opencode.ai) 2 | `opencode` |
 | [Command Code](https://commandcode.ai) | `commandcode` |
 
-In the folder of this repository, run:
+On macOS, run this in the folder of the repository:
 
 ```bash
 pnpm install
@@ -58,6 +77,22 @@ pnpm app:install   # tests and builds the app, then puts it in /Applications
 To update, get the latest source and run both commands again.
 
 Claude Code needs `node` in the PATH of your login shell.
+
+### Linux and Windows
+
+This is an Electron app, so it is not meant to be only for macOS, and anyone can build it for their own system:
+
+```bash
+pnpm build
+pnpm exec electron-builder --linux dir   # or: --win dir
+```
+
+I use a Mac, so that is the only place where I have tested it. Both builds finish, but some parts of the code still expect macOS and need work before the app runs well elsewhere:
+
+- **Linux:** the terminal library (`node-pty`) has no ready-made Linux version, and this repository switches off compiling it. Set `node-pty: true` in `pnpm-workspace.yaml` before `pnpm install`. The font list in the settings stays empty.
+- **Windows:** the `postinstall` script, the search for installed agents, the project checks, the terminal, and stopping an agent all use macOS or Unix commands.
+
+If you get it running on your system, a pull request is very welcome.
 
 ## First steps
 
@@ -71,7 +106,7 @@ Claude Code needs `node` in the PATH of your login shell.
 
 - **The permission rules are not a sandbox.** Agents work in your real project folder. The app asks before commands that it recognizes as risky, such as `git push` or `rm -rf`, but a script that an agent writes can get past this. Use version control.
 - **The app has no account or server of its own.** Your agents still send prompts and code to their AI providers, as they do in the terminal.
-- **Your data stays in** `~/Library/Application Support/Ezadev Orchestrator`. This includes snapshots with copies of project files, which the app uses to show and undo changes. The PRD and tech spec go to `docs/orchestrator/` in your project.
+- **Your data stays on your computer,** in `~/Library/Application Support/Ezadev Orchestrator` on macOS, `~/.config/Ezadev Orchestrator` on Linux, and `%APPDATA%\Ezadev Orchestrator` on Windows. This includes snapshots with copies of project files, which the app uses to show and undo changes. The PRD and tech spec go to `docs/orchestrator/` in your project.
 
 ## Development
 
