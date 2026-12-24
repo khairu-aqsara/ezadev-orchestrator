@@ -1,5 +1,7 @@
 # Ezadev Orchestrator
 
+[![Tests](https://github.com/khairu-aqsara/ezadev-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/khairu-aqsara/ezadev-orchestrator/actions/workflows/ci.yml)
+
 A desktop app that runs the coding agents you already have as one software team. You talk to one orchestrator. It plans the work, gives each task to the right agent, and brings the result back for your sign-off.
 
 ![Live view: an analyst, an architect, a database engineer, and an implementor work at the same time, while a reviewer and a tester check finished tasks](docs/demo.gif)
