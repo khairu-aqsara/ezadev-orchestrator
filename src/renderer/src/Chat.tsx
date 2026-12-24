@@ -6,7 +6,7 @@ import type { Agent, Approval, DocumentKind, GitInfo, Project, Role, Snapshot, U
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
 import { TokensButton } from './BoardPane.tsx'
 import { api } from './api.ts'
-import { ACCEPT, prepare, Sent, Uploads } from './Attachments.tsx'
+import { prepare, Sent, Uploads } from './Attachments.tsx'
 import type { Panel } from './App.tsx'
 import { Markdown } from './Markdown.tsx'
 import { branchName } from './Tools.tsx'
@@ -155,8 +155,8 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onP
             onPaste={(e) => { if (e.clipboardData.files.length && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); attach(e.clipboardData.files) } }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
           <div className="row">
-            <input ref={chooser} type="file" hidden multiple accept={ACCEPT} onChange={(e) => { attach(e.target.files!); e.target.value = '' }} />
-            <button type="button" className="icon" aria-label="Attach images or PDFs" title="Attach images or PDFs" onClick={() => chooser.current?.click()}><Paperclip size={16} /></button>
+            <input ref={chooser} type="file" hidden multiple onChange={(e) => { attach(e.target.files!); e.target.value = '' }} />
+            <button type="button" className="icon" aria-label="Attach files" title="Attach files" onClick={() => chooser.current?.click()}><Paperclip size={16} /></button>
             <button type="button" className="agent-chip" title="Change the model" popoverTarget="orchestrator-model">
               <AgentMark agent={backup ?? agent} /><span className="ellipsis">{backup ? `${backup.label} · backup` : <>{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</>}</span><ChevronDown size={13} />
             </button>

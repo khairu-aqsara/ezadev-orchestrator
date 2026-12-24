@@ -4,6 +4,8 @@ declare global {
   interface Window {
     bridge: {
       call(method: string, args: unknown[]): Promise<any>
+      /** Empty for a file that is not on the disk. */
+      pathOf(file: File): string
       on(channel: 'changed' | 'open' | 'settings' | 'sidebar' | 'tab' | 'terminal' | 'tools', listener: (value: any) => void): () => void
     }
   }

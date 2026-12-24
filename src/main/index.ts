@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
-import type { Api, Approval, PlanLimit, SettingsTab } from '../shared/types.ts'
+import { type Api, type Approval, OPENED_TYPES, type PlanLimit, type SettingsTab } from '../shared/types.ts'
 import { clean, LocalAgents, loginShellEnv } from './agents.ts'
 import { Attachments } from './attachments.ts'
 import { Board } from './board.ts'
@@ -234,7 +234,10 @@ async function start(): Promise<void> {
     },
     readAttachment: async (messageId, index) => new Uint8Array(readFileSync(store.attachment(messageId, index)!.path)),
     async openAttachment(messageId, index) {
-      const failure = await shell.openPath(store.attachment(messageId, index)!.path)
+      const { mime, path } = store.attachment(messageId, index)!
+      if (!existsSync(path)) throw new Error(`The file was moved or deleted: ${path}`)
+      if (!OPENED_TYPES.includes(mime)) return shell.showItemInFolder(path)
+      const failure = await shell.openPath(path)
       if (failure) throw new Error(failure)
     },
     async setOrchestrator(id, choice) {

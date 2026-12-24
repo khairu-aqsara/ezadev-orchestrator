@@ -84,13 +84,26 @@ export interface Conversation extends ConversationSummary {
 export interface Upload {
   name: string
   mime: string
-  data: Uint8Array<ArrayBuffer>
+  /** Where the file is on the disk. Empty when it has no place there, such as a pasted screenshot. */
+  path: string
+  /** Every image, and a file without a path. */
+  data?: Uint8Array<ArrayBuffer>
+  /** The data is a smaller JPEG of the image. */
+  smaller?: boolean
 }
+
+/** Images that models and the chat can show. Any other image is a plain file. */
+export const SHOWN_IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+/** A click opens only these files, because macOS runs a script that it opens. */
+export const OPENED_TYPES = [...SHOWN_IMAGES, 'application/pdf']
 
 export interface Attachment {
   name: string
   mime: string
+  /** The user's own file, or a copy when it had no lasting place on the disk. */
   path: string
+  /** A smaller JPEG of a large image, for the model. */
+  smaller?: string
 }
 
 export interface Message {

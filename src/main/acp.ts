@@ -1,9 +1,9 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import type { Attachment, PlanLimit, Usage } from '../shared/types.ts'
+import { type Attachment, type PlanLimit, SHOWN_IMAGES, type Usage } from '../shared/types.ts'
 
 export interface LaunchSpec {
   command: string
@@ -163,8 +163,11 @@ export class AcpConnection {
   /** Runs one turn. Returns null when the agent does not tell its usage. */
   async prompt(sessionId: string, text: string, files: Attachment[] = []): Promise<Usage | null> {
     const shown = files.flatMap((f): object[] => {
-      if (!f.mime.startsWith('image/')) return [{ type: 'resource_link', uri: pathToFileURL(f.path).href, name: f.name, mimeType: f.mime }]
-      return this.capabilities.promptCapabilities?.image ? [{ type: 'image', mimeType: f.mime, data: readFileSync(f.path, 'base64') }] : []
+      if (!SHOWN_IMAGES.includes(f.mime)) return [{ type: 'resource_link', uri: pathToFileURL(f.path).href, name: f.name, mimeType: f.mime }]
+      const shown = f.smaller ?? f.path
+      // The user can move the file before the turn starts.
+      if (!this.capabilities.promptCapabilities?.image || !existsSync(shown)) return []
+      return [{ type: 'image', mimeType: f.smaller ? 'image/jpeg' : f.mime, data: readFileSync(shown, 'base64') }]
     })
     const res = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }, ...shown] })
     return toUsage(res.usage)

@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, sep } from 'node:path'
 import type { Attachment, Upload } from '../shared/types.ts'
 
-/** Files that the user sent in the chat. They stay outside the project, so that no commit takes them. */
+/** macOS removes these files soon, such as a screenshot dragged from its preview. */
+const isTemporary = (path: string): boolean => realpathSync(path).startsWith(realpathSync(tmpdir()) + sep)
+
+/**
+ * Files that the user sent in the chat. An agent gets the user's own file, not a copy.
+ * Copies are only for files that have no lasting place. They stay outside the project, so that no commit takes them.
+ */
 export class Attachments {
   private root: string
 
@@ -17,10 +24,18 @@ export class Attachments {
 
   save(conversationId: number, uploads: Upload[]): Attachment[] {
     if (uploads.length) mkdirSync(this.folder(conversationId), { recursive: true })
-    return uploads.map(({ name, mime, data }) => {
-      const path = join(this.folder(conversationId), `${randomUUID().slice(0, 8)}-${name.replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(-80)}`)
-      writeFileSync(path, data)
-      return { name, mime, path }
+    return uploads.map(({ name, mime, path, data, smaller }) => {
+      const copy = join(this.folder(conversationId), `${randomUUID().slice(0, 8)}-${name.replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(-80)}`)
+      if (!path) {
+        writeFileSync(copy, data!)
+        return { name, mime, path: copy }
+      }
+      const lasting = !isTemporary(path)
+      if (!lasting) copyFileSync(path, copy)
+      const file = { name, mime, path: lasting ? path : copy }
+      if (!smaller) return file
+      writeFileSync(`${copy}.small.jpg`, data!)
+      return { ...file, smaller: `${copy}.small.jpg` }
     })
   }
 
