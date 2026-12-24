@@ -141,7 +141,7 @@ test('a gate gets the recorded changes of a task over MCP', async () => {
   await begin(id) // The run of the gate itself.
   const server = new BoardServer(new Board(store, new Instructions('resources/instructions', join(dir, 'instructions'))), changes, () => {})
   await server.listen()
-  const { url } = server.register({ conversationId: conversation, roleId: 'reviewer', kind: 'gate', taskId: id })
+  const { url } = server.register({ conversationId: conversation, roleId: 'reviewer', kind: 'gate', taskId: id }, async () => true)
   const call = async (args: object) => {
     const response = await fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },

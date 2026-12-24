@@ -5,15 +5,23 @@ import { json } from 'node:stream/consumers'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
+import type { ToolCallInfo } from './acp.ts'
 import type { Actor, Board } from './board.ts'
 import { type Changes, changesText } from './changes.ts'
 import { BOARD_SERVER } from './policy.ts'
 import type { CodeIndex } from '../shared/types.ts'
 
+interface Seat {
+  actor: Actor
+  onPermission(call: ToolCallInfo): Promise<boolean>
+  /** The agent told that it asks here before it uses an MCP tool. */
+  asks: boolean
+}
+
 /** Local MCP endpoint. Each agent gets its own secret URL, and that URL is its identity on the board. */
 export class BoardServer {
   private http: Server
-  private actors = new Map<string, Actor>()
+  private seats = new Map<string, Seat>()
   private board: Board
   private changes: Changes
   private onCall: (conversationId: number) => void
@@ -24,8 +32,10 @@ export class BoardServer {
     this.onCall = onCall
     this.http = createServer(async (req, res) => {
       const [, token, path] = req.url?.split('/') ?? []
-      const actor = this.actors.get(token)
-      if (!actor) return void res.writeHead(404).end()
+      const seat = this.seats.get(token)
+      if (!seat) return void res.writeHead(404).end()
+      const { actor } = seat
+      if (path === 'permission') return void this.permission(seat, req, res)
       if (path === 'guard') return void this.guard(actor, req, res)
       const server = this.serverFor(actor)
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
@@ -48,6 +58,16 @@ export class BoardServer {
       ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } } : {}))
   }
 
+  /** Answers the plugin of OpenCode before an MCP tool runs. A request without a tool only tells that the plugin works. */
+  private async permission(seat: Seat, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const { server, tool, input } = (await json(req).catch(() => ({}))) as { server?: string; tool?: string; input?: unknown }
+    seat.asks = true
+    const allow = !!server && !!tool && await seat.onPermission({
+      toolCallId: randomBytes(8).toString('hex'), kind: 'other', name: `mcp__${server}__${tool}`, title: `${server}: ${tool}`, rawInput: input
+    }).catch(() => false)
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ allow }))
+  }
+
   listen(): Promise<void> {
     return new Promise((resolve, reject) => {
       this.http.once('error', reject)
@@ -55,11 +75,12 @@ export class BoardServer {
     })
   }
 
-  register(actor: Actor): { url: string; codeIndex: CodeIndex; release(): void } {
+  register(actor: Actor, onPermission: Seat['onPermission']): { url: string; codeIndex: CodeIndex; asks(): boolean; release(): void } {
     const token = randomBytes(24).toString('hex')
-    this.actors.set(token, actor)
+    const seat: Seat = { actor, onPermission, asks: false }
+    this.seats.set(token, seat)
     const { port } = this.http.address() as AddressInfo
-    return { url: `http://127.0.0.1:${port}/${token}`, codeIndex: this.board.codeIndex(actor.conversationId), release: () => this.actors.delete(token) }
+    return { url: `http://127.0.0.1:${port}/${token}`, codeIndex: this.board.codeIndex(actor.conversationId), asks: () => seat.asks, release: () => this.seats.delete(token) }
   }
 
   close(): void {

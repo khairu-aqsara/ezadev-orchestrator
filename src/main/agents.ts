@@ -183,9 +183,9 @@ export class LocalAgents implements AgentRunner {
   async open(options: OpenOptions): Promise<AgentHandle> {
     const agent = this.agent(options.role.agentId)
     const codegraph = this.required('codegraph', 'CodeGraph'), rtk = this.required('rtk', 'RTK')
-    const seat = this.boardServer.register(options.actor)
+    const seat = this.boardServer.register(options.actor, options.onPermission)
     const guardUrl = `${seat.url}/guard`
-    const connection = new AcpConnection(this.launch(agent, { ...(codegraph && { EZADEV_GUARD_URL: guardUrl }), ...(rtk && { EZADEV_RTK: rtk }) }), options.cwd, {
+    const connection = new AcpConnection(this.launch(agent, { EZADEV_PERMISSION_URL: `${seat.url}/permission`, ...(codegraph && { EZADEV_GUARD_URL: guardUrl }), ...(rtk && { EZADEV_RTK: rtk }) }), options.cwd, {
       onPermission: options.onPermission,
       onUpdate: (update) => {
         // Command Code has no hook for one run, so the app learns it from here.
@@ -230,6 +230,7 @@ export class LocalAgents implements AgentRunner {
         this.defaultModels.set(agent.id, byCategory(info, 'model')?.currentValue)
       }
       const { sessionId } = info
+      if (agent.kind === 'opencode' && !seat.asks()) throw new Error('OpenCode did not load the plugin of this app, so it would use MCP tools without asking you. An update of OpenCode can cause this.')
       // The mode that asks. Without it a profile in "auto" pushes to a remote with no question.
       if (info.modes?.availableModes.some((m) => m.id === 'default')) await connection.setMode(sessionId, 'default')
       let { model, effort } = options.role
