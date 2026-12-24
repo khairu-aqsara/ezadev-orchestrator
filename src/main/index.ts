@@ -213,7 +213,7 @@ async function start(): Promise<void> {
       if (!conversation) throw new Error('This conversation does not exist.')
       viewed = id
       return {
-        conversation, messages: store.messages(id), tasks: store.tasks(id), activeRuns: store.activeRuns(id).map((r) => ({ ...r, ...engineRef.commandsOf(r.taskId) })),
+        conversation, messages: store.messages(id), tasks: store.tasks(id), events: store.recentEvents(id), activeRuns: store.activeRuns(id).map((r) => ({ ...r, ...engineRef.commandsOf(r.taskId) })),
         approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, ...a }) => a),
         documents: board.documents(id), usage: store.usage(id), backup: engineRef.backupIn(id), background: engineRef.backgroundOf(id)
       }

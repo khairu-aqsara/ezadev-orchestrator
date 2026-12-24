@@ -32,6 +32,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 26. The orchestrator controls the members who work. It interrupts one with a new instruction, and it stops, changes, resumes, or cancels a started task.
 27. The team tests each thing once. The app runs the check commands, the tester proves the criteria, and the assignee tries its change once. Without a tester, the assignee proves the criteria. A gate checks only the change and the code that uses it, and after a rejection only the fix.
 28. All instructions for agents are Markdown files. The user can replace each one, and an update of the app keeps that version.
+29. The user switches the board to a live view of the open conversation. It shows the whole team, who works on what with which agent and model, and each task as it moves between members. A sentence tells the latest move.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

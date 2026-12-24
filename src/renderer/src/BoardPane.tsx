@@ -4,6 +4,7 @@ import { isSettled, isStarted, overlaps } from '../../shared/scope.ts'
 import type { ActiveRun, Agent, Role, Snapshot, Task, TaskStatus, UsageRow } from '../../shared/types.ts'
 import { api } from './api.ts'
 import type { Panel } from './App.tsx'
+import { Live } from './Live.tsx'
 import { ChangesPanel, DocumentPanel, TaskPanel, UsagePanel } from './Panels.tsx'
 import { CardCommands, COLUMN_ICONS, Elapsed, hueOf, lastLine, RoleAvatar, RunAgent, ToolIcon, newTokens, short } from './visuals.tsx'
 
@@ -21,6 +22,11 @@ interface Props {
   snapshot: Snapshot
   roles: Role[]
   agents: Agent[]
+  /** The project has check commands. */
+  checks: boolean
+  /** Shows the moves of the tasks in place of the columns. */
+  live: boolean
+  onLive(live: boolean): void
   panel: Panel
   onPanel(panel: Panel): void
   attempt(action: () => Promise<unknown>): Promise<void>
@@ -31,7 +37,7 @@ export function TokensButton({ usage, onPanel }: { usage: UsageRow[]; onPanel(pa
   return tokens > 0 && <button title="Tokens of this request, by member and model" onClick={() => onPanel({ type: 'usage' })}><Gauge size={14} />{short(tokens)} tokens</button>
 }
 
-export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: Props) {
+export function BoardPane({ snapshot, checks, live, onLive, roles, agents, panel, onPanel, attempt }: Props) {
   const { tasks, conversation } = snapshot
   const counted = tasks.filter((t) => t.status !== 'cancelled')
   const done = counted.filter((t) => t.status === 'done').length
@@ -45,8 +51,14 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
   return (
     <aside className="board-pane">
       <header className="bar drag">
+        {tasks.length > 0 && (
+          <div className="segments" role="radiogroup" aria-label="View of the tasks">
+            <button role="radio" aria-checked={!live} title="Tasks by status" onClick={() => onLive(false)}>Board</button>
+            <button role="radio" aria-checked={live} title="Who works on what, and how tasks move" onClick={() => onLive(true)}>Live</button>
+          </div>
+        )}
         <div className="titles">
-          <h1>Board</h1>
+          {!tasks.length && <h1>Board</h1>}
           {counted.length > 0 && (
             <span className="board-progress" title={`${done} of ${counted.length} done`}>
               <span className="meter"><span style={{ width: `${(done / counted.length) * 100}%` }} /></span>{done} of {counted.length} done
@@ -54,11 +66,12 @@ export function BoardPane({ snapshot, roles, agents, panel, onPanel, attempt }: 
           )}
         </div>
         <TokensButton usage={snapshot.usage} onPanel={onPanel} />
-        {tasks.length > 0 && <button onClick={() => onPanel({ type: 'changes' })}><FileDiff size={14} />Changes</button>}
-        {conversation.phase === 'running' && open && <button onClick={() => attempt(() => api.pauseWork(conversation.id))}><Pause size={14} />Pause</button>}
-        {conversation.phase === 'paused' && open && <button className="primary" onClick={() => attempt(() => api.startWork(conversation.id))}><Play size={14} />Resume</button>}
+        {tasks.length > 0 && <button title="Changes of this request" onClick={() => onPanel({ type: 'changes' })}><FileDiff size={14} />Changes</button>}
+        {conversation.phase === 'running' && open && <button title="Pause the team" onClick={() => attempt(() => api.pauseWork(conversation.id))}><Pause size={14} />Pause</button>}
+        {conversation.phase === 'paused' && open && <button className="primary" title="Resume the team" onClick={() => attempt(() => api.startWork(conversation.id))}><Play size={14} />Resume</button>}
       </header>
-      {tasks.length > 0 && (
+      {tasks.length > 0 && live && <Live snapshot={snapshot} roles={roles} agents={agents} checks={checks} onPanel={onPanel} />}
+      {tasks.length > 0 && !live && (
         <>
           <TeamStrip snapshot={snapshot} roles={roles} onPanel={onPanel} />
           <div className="board">

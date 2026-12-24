@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
-  Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow
+  ActiveRun, Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow
 } from '../shared/types.ts'
 
 const SCHEMA = `
@@ -280,6 +280,13 @@ export class Store {
     return this.all('SELECT * FROM task_events WHERE taskId = ? ORDER BY id', taskId)
   }
 
+  /** The start of the latest events of all tasks, oldest first. */
+  recentEvents(conversationId: number): TaskEvent[] {
+    return this.all<TaskEvent>(
+      `SELECT e.id, e.taskId, e.actor, e.type, substr(e.body, 1, 300) AS body, e.createdAt
+       FROM task_events e JOIN tasks t ON t.id = e.taskId WHERE t.conversationId = ? ORDER BY e.id DESC LIMIT 30`, conversationId).reverse()
+  }
+
   addEvent(taskId: number, actor: string, type: TaskEvent['type'], body: string): void {
     this.run(
       'INSERT INTO task_events (taskId, actor, type, body, createdAt) VALUES (?, ?, ?, ?, ?)', taskId, actor, type, body, now()
@@ -330,9 +337,10 @@ export class Store {
     this.run('UPDATE runs SET status = ?, error = ?, endedAt = ? WHERE id = ?', status, error, now(), id)
   }
 
-  activeRuns(conversationId: number): (Run & { latest: string | null })[] {
+  activeRuns(conversationId: number): (Run & Pick<ActiveRun, 'latest' | 'latestKind'>)[] {
     return this.all(
-      `SELECT r.*, (SELECT substr(text, -300) FROM run_items i WHERE i.runId = r.id ORDER BY i.id DESC LIMIT 1) AS latest
+      `SELECT r.*, (SELECT substr(text, -300) FROM run_items i WHERE i.runId = r.id ORDER BY i.id DESC LIMIT 1) AS latest,
+         (SELECT kind FROM run_items i WHERE i.runId = r.id ORDER BY i.id DESC LIMIT 1) AS latestKind
        FROM runs r WHERE conversationId = ? AND status = 'running'`,
       conversationId
     )

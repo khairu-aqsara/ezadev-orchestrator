@@ -309,6 +309,7 @@ export interface InstructionFile {
 export interface ActiveRun extends Run {
   /** The end of the latest text or tool call. */
   latest: string | null
+  latestKind: RunItem['kind'] | null
   /** Commands of a member. Those of the orchestrator are in the snapshot, because they outlive its run. */
   background: BackgroundCommand[]
   /** The member does nothing until such a command ends. */
@@ -319,6 +320,8 @@ export interface Snapshot {
   conversation: Conversation
   messages: Message[]
   tasks: Task[]
+  /** The latest ones of all tasks, oldest first, with the start of their text. */
+  events: TaskEvent[]
   activeRuns: ActiveRun[]
   approvals: Approval[]
   documents: Document[]

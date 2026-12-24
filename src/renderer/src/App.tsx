@@ -23,14 +23,15 @@ export function App() {
   const [sidebar, setSidebar] = useState(localStorage.getItem('sidebar') !== 'hidden')
   const [tools, setTools] = useState(localStorage.getItem('tools') === 'shown')
   const [toolsWidth, setToolsWidth] = useState(stored('toolsWidth', 400))
+  const [live, setLive] = useState(localStorage.getItem('boardView') === 'live')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [panel, setPanel] = useState<Panel>(null)
   const [error, setError] = useState<string | null>(null)
   const [chatWidth, setChatWidth] = useState(stored('chatWidth', 430))
   const current = useRef(selected)
   current.current = selected
-  const shown = useRef({ snapshot, panel })
-  shown.current = { snapshot, panel }
+  const shown = useRef({ snapshot, panel, live })
+  shown.current = { snapshot, panel, live }
 
   const attempt = useCallback(async (action: () => Promise<unknown>) => {
     try {
@@ -46,8 +47,8 @@ export function App() {
     const next = await api.snapshot(id).catch(() => null)
     if (current.current !== id) return
     const before = shown.current
-    // Cards glide to their new column. Under an open panel nobody would see it.
-    if (before.snapshot && next && !before.panel && positions(before.snapshot) !== positions(next))
+    // Cards glide to their new column. Under an open panel nobody would see it, and the live view has its own moves.
+    if (before.snapshot && next && !before.panel && !before.live && positions(before.snapshot) !== positions(next))
       document.startViewTransition(() => flushSync(() => setSnapshot(next)))
     else setSnapshot(next)
   }, [])
@@ -65,6 +66,7 @@ export function App() {
   const toggleTools = useCallback(() => { (document.activeElement as HTMLElement | null)?.blur(); setTools((t) => !t) }, [])
   useEffect(() => window.bridge.on('tools', toggleTools), [toggleTools])
   useEffect(() => localStorage.setItem('tools', tools ? 'shown' : 'hidden'), [tools])
+  useEffect(() => localStorage.setItem('boardView', live ? 'live' : 'board'), [live])
   useEffect(() => localStorage.setItem('toolsWidth', String(toolsWidth)), [toolsWidth])
   useEffect(() => localStorage.setItem('sidebar', sidebar ? 'shown' : 'hidden'), [sidebar])
   useEffect(() => {
@@ -148,7 +150,7 @@ export function App() {
         <>
           <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} git={git.info} onPanel={setPanel} onTeam={team} onTools={toggleTools} />
           {!solo && <div className="splitter" onPointerDown={resizeChat} />}
-          {!solo && <BoardPane snapshot={snapshot} roles={members} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />}
+          {!solo && <BoardPane snapshot={snapshot} checks={!!project.checks?.length} live={live} onLive={setLive} roles={members} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />}
         </>
       ) : (
         <main className="welcome">
