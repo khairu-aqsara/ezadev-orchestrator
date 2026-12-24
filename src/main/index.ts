@@ -12,7 +12,7 @@ import { Store } from './db.ts'
 import { type Attention, Engine } from './engine.ts'
 import { installedFonts } from './fonts.ts'
 import { BoardServer } from './mcp.ts'
-import { decide } from './policy.ts'
+import { decide, isAllowed, ruleFor } from './policy.ts'
 import { Instructions } from './instructions.ts'
 import { DEFAULT_ROLES } from './team.ts'
 import { Terminals } from './terminals.ts'
@@ -141,7 +141,7 @@ async function start(): Promise<void> {
     store.saveRole({ ...role, instructions: '' })
   }
 
-  const approvals = new Map<string, Approval & { answer(allow: boolean): void }>()
+  const approvals = new Map<string, Approval & { answer(allow: boolean): void; covered(): boolean }>()
   engine = new Engine(store, board, agents, changes, {
     stopped: (taskId) => dropApprovals((a) => a.taskId === taskId),
     changed,
@@ -151,12 +151,15 @@ async function start(): Promise<void> {
     permission(role, actor, cwd, call) {
       const decision = decide(call, actor.kind, cwd)
       if (decision !== 'ask') return Promise.resolve(decision === 'allow')
+      const covered = (): boolean => isAllowed(call, cwd, store.projectOf(actor.conversationId).allowed)
+      if (covered()) return Promise.resolve(true)
       return new Promise((answer) => {
         const id = randomUUID()
         const input = (call.rawInput ?? {}) as Record<string, unknown>
         approvals.set(id, {
           id, conversationId: actor.conversationId, taskId: actor.taskId, roleName: role.name, title: call.title ?? 'Tool',
-          detail: typeof input.command === 'string' ? input.command : JSON.stringify(input, null, 2).slice(0, 3000), answer
+          detail: typeof input.command === 'string' ? input.command : JSON.stringify(input, null, 2).slice(0, 3000),
+          rule: ruleFor(call, cwd), answer, covered
         })
         changed(actor.conversationId)
         notify(actor.conversationId, store.conversation(actor.conversationId)?.title ?? '', {
@@ -202,6 +205,10 @@ async function start(): Promise<void> {
     async saveLessons(projectId, lessons) {
       store.saveLessons(projectId, lessons)
     },
+    async removeAllowed(projectId, rule) {
+      const { allowed } = store.projects().find((p) => p.id === projectId)!
+      store.saveAllowed(projectId, allowed.filter((a) => a.kind !== rule.kind || a.value !== rule.value))
+    },
     createConversation: async (projectId) => store.createConversation(projectId),
     async removeConversation(id) {
       dropApprovals((a) => a.conversationId === id)
@@ -215,7 +222,7 @@ async function start(): Promise<void> {
       viewed = id
       return {
         conversation, messages: store.messages(id), tasks: store.tasks(id), events: store.recentEvents(id), activeRuns: store.activeRuns(id).map((r) => ({ ...r, ...engineRef.commandsOf(r.taskId) })),
-        approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, ...a }) => a),
+        approvals: [...approvals.values()].filter((a) => a.conversationId === id).map(({ answer: _, covered: __, ...a }) => a),
         documents: board.documents(id), usage: store.usage(id), backup: engineRef.backupIn(id), background: engineRef.backgroundOf(id)
       }
     },
@@ -255,12 +262,22 @@ async function start(): Promise<void> {
     stopBackground: async (id) => engineRef.stopBackground(id),
     startWork: async (id) => engineRef.startWork(id),
     pauseWork: async (id) => engineRef.pauseWork(id),
-    async resolveApproval(id, allow) {
+    async resolveApproval(id, answer) {
       const approval = approvals.get(id)
       if (!approval) return
+      if (answer === 'always' && approval.rule) {
+        const project = store.projectOf(approval.conversationId)
+        store.saveAllowed(project.id, [...project.allowed, approval.rule])
+      }
       approvals.delete(id)
-      approval.answer(allow)
+      approval.answer(answer !== 'deny')
       changed(approval.conversationId)
+      // The new rule can also answer other members that wait.
+      if (answer === 'always') for (const a of approvals.values()) if (a.covered()) {
+        approvals.delete(a.id)
+        a.answer(true)
+        changed(a.conversationId)
+      }
     },
     agents: async () => agents.agents,
     async agentOptions(agentId, refresh) {

@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
-  ActiveRun, Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow
+  ActiveRun, AllowRule, Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow
 } from '../shared/types.ts'
 
 const SCHEMA = `
@@ -51,10 +51,10 @@ CREATE INDEX IF NOT EXISTS task_events_task ON task_events (taskId);
 
 type Row = Record<string, any>
 const now = (): string => new Date().toISOString()
-const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files', 'orchestrator', 'lessons'])
+const JSON_COLUMNS = new Set(['criteria', 'gates', 'dependsOn', 'files', 'orchestrator', 'lessons', 'allowed'])
 /** Columns that came after the first version. */
 const ADDED_COLUMNS = {
-  projects: { checks: "TEXT NOT NULL DEFAULT 'null'", skipIndex: 'INTEGER NOT NULL DEFAULT 0', lessons: "TEXT NOT NULL DEFAULT '[]'" },
+  projects: { checks: "TEXT NOT NULL DEFAULT 'null'", skipIndex: 'INTEGER NOT NULL DEFAULT 0', lessons: "TEXT NOT NULL DEFAULT '[]'", allowed: "TEXT NOT NULL DEFAULT '[]'" },
   tasks: {
     files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0',
     runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0', undone: 'INTEGER NOT NULL DEFAULT 0',
@@ -94,7 +94,7 @@ const CHANGES = 'SELECT c.*, r.conversationId, r.taskId FROM run_changes c JOIN 
 const toChanges = (r: Row): RunChanges => ({ ...r, paths: JSON.parse(r.paths) }) as RunChanges
 
 const toProject = (r: Row): Omit<Project, 'conversations'> =>
-  ({ ...r, checks: JSON.parse(r.checks), lessons: JSON.parse(r.lessons), skipIndex: !!r.skipIndex }) as Project
+  ({ ...r, checks: JSON.parse(r.checks), lessons: JSON.parse(r.lessons), allowed: JSON.parse(r.allowed), skipIndex: !!r.skipIndex }) as Project
 const toConversation = (r: Row): Conversation => ({ ...r, orchestrator: JSON.parse(r.orchestrator) }) as Conversation
 const withAttachments = <T>(r: Row): T => ({ ...r, attachments: JSON.parse(r.attachments) }) as T
 
@@ -179,6 +179,10 @@ export class Store {
 
   saveLessons(projectId: number, lessons: string[]): void {
     this.patch('projects', projectId, { lessons })
+  }
+
+  saveAllowed(projectId: number, allowed: AllowRule[]): void {
+    this.patch('projects', projectId, { allowed })
   }
 
   skipIndex(projectId: number): void {

@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ToolCallInfo } from './acp.ts'
-import type { Role } from '../shared/types.ts'
+import type { AllowRule, Role } from '../shared/types.ts'
 
 export const BOARD_SERVER = 'ezadev_board'
 
@@ -69,6 +69,31 @@ function commandText(call: ToolCallInfo): string {
   const command = (call.rawInput as { command?: unknown } | undefined)?.command
   if (Array.isArray(command)) return command.join(' ')
   return typeof command === 'string' ? command : (call.title ?? '')
+}
+
+/** What "Always allow" covers for a call that asks. Null when the user can allow it only once. */
+export function ruleFor(call: ToolCallInfo, cwd: string): AllowRule | null {
+  if (call.kind === 'execute') {
+    const { command } = (call.rawInput ?? {}) as { command?: unknown }
+    return command ? { kind: 'command', value: commandText(call) } : null
+  }
+  if (call.kind === 'edit') {
+    const outside = editedPaths(call, cwd).filter((p) => !inside(p, cwd) && !inside(p, tmpdir()))
+    if (!outside.length) return null
+    const folder = dirname(outside[0])
+    // A folder that holds the project or the home folder is too much to allow.
+    if (inside(canonical(cwd), folder) || inside(canonical(homedir()), folder)) return null
+    return outside.every((p) => p.startsWith(folder + sep)) ? { kind: 'folder', value: folder } : null
+  }
+  if (call.kind === 'move' || call.kind === 'delete') return null
+  // Command Code sends its own questions to the user as permission requests, with free text as the title.
+  const tool = [call.name, call.title].find((n) => n && /^mcp__[\w-]+__[\w-]+$/.test(n))
+  return tool ? { kind: 'tool', value: tool } : null
+}
+
+export function isAllowed(call: ToolCallInfo, cwd: string, allowed: AllowRule[]): boolean {
+  const rule = ruleFor(call, cwd)
+  return !!rule && allowed.some((a) => a.kind === rule.kind && (a.value === rule.value || (a.kind === 'folder' && rule.value.startsWith(a.value + sep))))
 }
 
 export function decide(call: ToolCallInfo, roleKind: Role['kind'], cwd: string): Decision {

@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, test } from 'vitest'
-import { decide, isRiskyCommand } from '../src/main/policy.ts'
+import { decide, isAllowed, isRiskyCommand, ruleFor } from '../src/main/policy.ts'
 
 const base = mkdtempSync(join(homedir(), '.ezadev-policy-test-'))
 const project = join(base, 'project')
@@ -44,4 +44,34 @@ test('board tools pass and unknown tools ask', () => {
   expect(other('mcp__ezadev_board__submit_work')).toBe('allow')
   expect(other('gmail: send_message')).toBe('ask')
   expect(decide({ toolCallId: '1', kind: 'execute', title: 'ezadev_board', rawInput: { command: 'git push' } }, 'worker', project)).toBe('ask')
+})
+
+const run = (command: string) => ({ toolCallId: '1', kind: 'execute', rawInput: { command } })
+const tool = (fields: object) => ({ toolCallId: '1', kind: 'other', ...fields })
+
+test('always allow covers only the exact command', () => {
+  const rule = ruleFor(run('git push origin main'), project)!
+  expect(rule).toEqual({ kind: 'command', value: 'git push origin main' })
+  expect(isAllowed(run('git push origin main'), project, [rule])).toBe(true)
+  for (const other of ['git push origin main --force', 'git push', 'git push origin main && rm -rf /'])
+    expect(isAllowed(run(other), project, [rule])).toBe(false)
+})
+
+test('always allow covers a tool of every agent, and never a question', () => {
+  // Claude Code sends the name apart from the title, and Command Code sends it as the title.
+  const rule = ruleFor(tool({ name: 'mcp__pinger__send_ping', title: 'pinger: send_ping' }), project)!
+  expect(isAllowed(tool({ title: 'mcp__pinger__send_ping' }), project, [rule])).toBe(true)
+  expect(isAllowed(tool({ title: 'mcp__pinger__delete_ping' }), project, [rule])).toBe(false)
+  expect(ruleFor(tool({ title: 'rm -rf: How do you want me to proceed?', rawInput: { question: 'x' } }), project)).toBeNull()
+})
+
+test('always allow covers edits in one folder outside the project', () => {
+  const rule = ruleFor(edit(join(base, 'notes/a.md')), project)!
+  expect(rule.kind).toBe('folder')
+  expect(isAllowed(edit(join(base, 'notes/deep/b.md')), project, [rule])).toBe(true)
+  for (const other of [edit(join(base, 'notes-2/a.md')), edit(join(base, 'notes/../c.md')), edit(join(base, 'notes/a.md'), 'delete')])
+    expect(isAllowed(other, project, [rule])).toBe(false)
+  // The folder of the project, and the home folder.
+  expect(ruleFor(edit(join(base, 'a.md')), project)).toBeNull()
+  expect(ruleFor(edit(join(homedir(), '.zshrc')), project)).toBeNull()
 })

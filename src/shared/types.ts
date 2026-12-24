@@ -59,6 +59,8 @@ export interface Project {
   checks: string[] | null
   /** What earlier requests taught about this project. Each task brief shows them. */
   lessons: string[]
+  /** What the user always allows in this project. */
+  allowed: AllowRule[]
   /** The user does not want a CodeGraph index for this project. */
   skipIndex: boolean
   conversations: ConversationSummary[]
@@ -215,6 +217,12 @@ export interface RunItem {
   createdAt: string
 }
 
+/** An exact command, an MCP tool, or edits in a folder outside the project. */
+export interface AllowRule {
+  kind: 'command' | 'tool' | 'folder'
+  value: string
+}
+
 export interface Approval {
   id: string
   conversationId: number
@@ -222,6 +230,8 @@ export interface Approval {
   roleName: string
   title: string
   detail: string
+  /** What "Always allow" covers. Null when the user can allow it only once. */
+  rule: AllowRule | null
 }
 
 export interface Document {
@@ -358,6 +368,7 @@ export interface Api {
   removeProject(id: number): Promise<void>
   saveChecks(projectId: number, checks: string[]): Promise<void>
   saveLessons(projectId: number, lessons: string[]): Promise<void>
+  removeAllowed(projectId: number, rule: AllowRule): Promise<void>
   createConversation(projectId: number): Promise<number>
   removeConversation(id: number): Promise<void>
   snapshot(conversationId: number): Promise<Snapshot>
@@ -372,7 +383,7 @@ export interface Api {
   stopBackground(conversationId: number): Promise<void>
   startWork(conversationId: number): Promise<void>
   pauseWork(conversationId: number): Promise<void>
-  resolveApproval(id: string, allow: boolean): Promise<void>
+  resolveApproval(id: string, answer: 'deny' | 'once' | 'always'): Promise<void>
   agents(): Promise<Agent[]>
   agentOptions(agentId: string, refresh: boolean): Promise<AgentOptions>
   roles(): Promise<Role[]>

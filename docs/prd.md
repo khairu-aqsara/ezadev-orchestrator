@@ -33,6 +33,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 27. The team tests each thing once. The app runs the check commands, the tester proves the criteria, and the assignee tries its change once. Without a tester, the assignee proves the criteria. A gate checks only the change and the code that uses it, and after a rejection only the fix.
 28. All instructions for agents are Markdown files. The user can replace each one, and an update of the app keeps that version.
 29. The user switches the board to a live view of the open conversation. It shows the whole team, who works on what with which agent and model, and each task as it moves between members. A sentence tells the latest move.
+30. When an agent asks for permission, the user denies it, allows it once, or always allows it in this project. "Always allow" covers only the exact command, the tool, or the folder that the card names. The settings list these rules, and the user can remove them.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

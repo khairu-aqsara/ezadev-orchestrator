@@ -21,6 +21,7 @@ const FONTS = [
 ] as const
 const SIZES = [12, 13, 14, 15, 16, 18]
 const LIMITS = [1, 2, 3, 4, 5, 6]
+const RULES = { command: 'Exact command', tool: 'Tool', folder: 'Edits in this folder' }
 
 export function SettingsWindow({ first }: { first: SettingsTab }) {
   const [tab, setTab] = useState(first)
@@ -204,6 +205,26 @@ function Tasks({ settings, change, attempt }: TabProps & { attempt(action: () =>
                 if (lessons.join('\n') !== p.lessons.join('\n')) void attempt(() => api.saveLessons(p.id, lessons).then(load))
               }} />
           </label>
+        ))}
+      </section>
+    )}
+    {projects.length > 0 && (
+      <section className="group checks">
+        <p className="setting-note">Always allowed lists what members do without a question, because you chose “Always allow”. Remove a line, and the app asks again.</p>
+        {projects.map((p) => (
+          <div key={p.id} className="setting">
+            <span><strong>{p.name}</strong><small className="ellipsis" title={p.path}>{p.path}</small></span>
+            {p.allowed.length ? (
+              <ul className="allowed">
+                {p.allowed.map((rule) => (
+                  <li key={`${rule.kind} ${rule.value}`}>
+                    <span><small>{RULES[rule.kind]}</small><code>{rule.value}</code></span>
+                    <button className="icon" aria-label={`Remove ${rule.value}`} title="Remove" onClick={() => void attempt(() => api.removeAllowed(p.id, rule).then(load))}><X size={14} /></button>
+                  </li>
+                ))}
+              </ul>
+            ) : <small>Nothing yet</small>}
+          </div>
         ))}
       </section>
     )}

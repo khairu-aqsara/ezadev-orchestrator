@@ -19,6 +19,8 @@ export interface PermissionOption {
 
 export interface ToolCallInfo {
   toolCallId: string
+  /** Only Claude Code and OpenCode send it. */
+  name?: string
   title?: string
   kind?: string
   status?: string

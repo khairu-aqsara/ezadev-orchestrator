@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowUp, Bug, Check, DraftingCompass, FileText, GitBranch, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, Undo2, Wrench, X
+  ArrowUp, Bug, Check, CheckCheck, DraftingCompass, FileText, GitBranch, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, Undo2, Wrench, X
 } from 'lucide-react'
 import type { Agent, Approval, DocumentKind, GitInfo, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
@@ -201,15 +201,19 @@ function Notice({ text }: { text: string }) {
 
 function ApprovalCard({ approval, snapshot, attempt }: { approval: Approval; snapshot: Snapshot } & Pick<Props, 'attempt'>) {
   const task = snapshot.tasks.find((t) => t.id === approval.taskId)
-  const answer = (allow: boolean) => attempt(() => api.resolveApproval(approval.id, allow))
+  const { rule } = approval
+  const answer = (value: 'deny' | 'once' | 'always') => attempt(() => api.resolveApproval(approval.id, value))
   return (
     <section className="approval" role="alert">
       <header><span className="badge-icon"><ShieldAlert size={18} /></span>
         <p><strong>{approval.roleName} needs your permission</strong><span>{task ? `T${task.seq} ${task.title}` : 'For the plan'}</span></p></header>
       <pre>{approval.detail === '{}' ? approval.title : approval.detail}</pre>
+      {rule && <p className="scope">“Always allow” covers {rule.kind === 'command' ? 'this exact command'
+        : <>{rule.kind === 'tool' ? 'every use of' : 'every edit in'} <code>{rule.value}</code></>}, for all members in this project.</p>}
       <div className="row">
-        <button onClick={() => answer(false)}><X size={14} />Deny</button>
-        <button className="primary" onClick={() => answer(true)}><Check size={14} />Allow once</button>
+        <button onClick={() => answer('deny')}><X size={14} />Deny</button>
+        {rule && <button onClick={() => answer('always')}><CheckCheck size={14} />Always allow</button>}
+        <button className="primary" onClick={() => answer('once')}><Check size={14} />Allow once</button>
       </div>
     </section>
   )
