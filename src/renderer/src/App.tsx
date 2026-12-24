@@ -24,6 +24,7 @@ export function App() {
   /** The project whose settings lie over the conversation. */
   const [configured, setConfigured] = useState<number | null>(null)
   const [sidebar, setSidebar] = useState(localStorage.getItem('sidebar') !== 'hidden')
+  const [sidebarWidth, setSidebarWidth] = useState(stored('sidebarWidth', 240))
   const [tools, setTools] = useState(localStorage.getItem('tools') === 'shown')
   const [toolsWidth, setToolsWidth] = useState(stored('toolsWidth', 400))
   const [live, setLive] = useState(localStorage.getItem('boardView') === 'live')
@@ -74,6 +75,7 @@ export function App() {
   useEffect(() => localStorage.setItem('tools', tools ? 'shown' : 'hidden'), [tools])
   useEffect(() => localStorage.setItem('boardView', live ? 'live' : 'board'), [live])
   useEffect(() => localStorage.setItem('toolsWidth', String(toolsWidth)), [toolsWidth])
+  useEffect(() => localStorage.setItem('sidebarWidth', String(sidebarWidth)), [sidebarWidth])
   useEffect(() => localStorage.setItem('sidebar', sidebar ? 'shown' : 'hidden'), [sidebar])
   useEffect(() => {
     setPanel(null)
@@ -116,6 +118,10 @@ export function App() {
     const limit = e.currentTarget.parentElement!.clientWidth - 340, width = Math.min(chatWidth, limit)
     drag(e, (distance) => setChatWidth(Math.max(360, Math.min(limit, width + distance))))
   }
+  const resizeSidebar = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const width = e.currentTarget.parentElement!.offsetWidth
+    drag(e, (distance) => setSidebarWidth(Math.max(240, Math.min(480, width + distance))))
+  }
   const resizeTools = (e: React.PointerEvent<HTMLDivElement>): void => {
     const width = e.currentTarget.parentElement!.clientWidth
     drag(e, (distance) => setToolsWidth(Math.max(300, Math.min(900, width - distance))))
@@ -135,10 +141,10 @@ export function App() {
   const solo = snapshot?.tasks.length === 0 && !panel
 
   return (
-    <div className={`app ${sidebar ? '' : 'no-sidebar'} ${showTools ? 'with-tools' : ''}`} style={{ '--chat': `${chatWidth}px`, '--tools': `${toolsWidth}px` } as React.CSSProperties}>
+    <div className={`app ${sidebar ? '' : 'no-sidebar'} ${showTools ? 'with-tools' : ''}`} style={{ '--side-width': `${sidebarWidth}px`, '--chat': `${chatWidth}px`, '--tools': `${toolsWidth}px` } as React.CSSProperties}>
       <Sidebar
         projects={projects} roles={roles} selected={page ? null : selected} configured={page?.id} hidden={!sidebar}
-        onOpen={open} onNew={newConversation} onConfigure={setConfigured} onAddProject={addProject} onTeam={team}
+        onOpen={open} onNew={newConversation} onConfigure={setConfigured} onResize={resizeSidebar} onAddProject={addProject} onTeam={team}
         onSettings={() => attempt(() => api.openSettings('appearance'))}
         onRemove={(action) => attempt(async () => {
           await action()

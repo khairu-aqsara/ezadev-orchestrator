@@ -74,15 +74,19 @@ img.agent-mark { background: none; object-fit: contain; }
 .run-agent { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11.5px; }
 .run-agent strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); } .run-agent > .ellipsis { flex: 0 100 auto; min-width: 0; }
 
-.app { display: grid; grid-template-columns: 240px minmax(0, 1fr); height: 100%; background: var(--side); transition: grid-template-columns .22s ease-out; }
+/* The sidebar gives way in a small window, so the other parts stay usable. */
+.app { --sidebar: min(var(--side-width), 100vw - 720px); } .app.with-tools { --sidebar: min(var(--side-width), 100vw - 1020px); }
+.app { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); height: 100%; background: var(--side); transition: grid-template-columns .22s ease-out; }
 .app.no-sidebar { grid-template-columns: 0 minmax(0, 1fr); }
+/* The edge follows the pointer at once. */
+.app:has(.splitter:active) { transition: none; }
 .no-sidebar .stage { margin: 0; border-radius: 0; }
 /* Room for the window buttons and the sidebar button. */
 .no-sidebar .stage > :first-child > .bar { padding-left: 122px; }
 .sidebar-toggle, .tools-toggle { position: fixed; z-index: 7; top: 13px; -webkit-app-region: no-drag; } .sidebar-toggle { left: 84px; } .tools-toggle { right: 18px; }
 /* Room for the button of the right sidebar. */
 .app:not(.with-tools) .stage > :last-child .bar { padding-right: 44px; }
-.app.with-tools { grid-template-columns: 240px minmax(0, 1fr) min(var(--tools), 100vw - 960px); } .app.with-tools.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) min(var(--tools), 100vw - 720px); }
+.app.with-tools { grid-template-columns: var(--sidebar) minmax(0, 1fr) min(var(--tools), 100vw - 720px - var(--sidebar)); } .app.with-tools.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) min(var(--tools), 100vw - 720px); }
 .tools-pane { position: relative; display: grid; min-width: 0; min-height: 0; } .tools-pane .splitter { position: absolute; z-index: 1; inset: 0 auto 0 -4px; width: 0; background: none; }
 .tools { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-bottom: 8px; }
 .tools .bar { padding: 0 52px 0 12px; border: 0; }
@@ -101,7 +105,7 @@ img.agent-mark { background: none; object-fit: contain; }
 .shell-end { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--muted); }
 /* No room for three parts next to each other, so the right sidebar lies over the board. */
 @media (max-width: 1280px) {
-  .app.with-tools, .app.with-tools.no-sidebar { grid-template-columns: 240px minmax(0, 1fr); } .app.with-tools.no-sidebar { grid-template-columns: 0 minmax(0, 1fr); }
+  .app.with-tools { --sidebar: min(var(--side-width), 100vw - 720px); grid-template-columns: var(--sidebar) minmax(0, 1fr); } .app.with-tools.no-sidebar { grid-template-columns: 0 minmax(0, 1fr); }
   .tools-pane { position: fixed; z-index: 6; inset: 0 0 0 auto; width: min(var(--tools), 100vw - 620px); background: light-dark(#e4eaeb, #11181a); box-shadow: var(--lift); } .tools { padding-left: 8px; } .tools-pane .splitter { left: 0; }
 }
 .stage { grid-area: 1 / 2; margin: 8px 8px 8px 0; border-radius: 13px; overflow: hidden; transition: margin .22s ease-out, border-radius .22s ease-out; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); display: grid; min-height: 0; }
@@ -114,7 +118,7 @@ img.agent-mark { background: none; object-fit: contain; }
   border-radius: 12px; background: var(--raised); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 45%, transparent), var(--lift); }
 .toast > svg { color: var(--red); }
 
-.sidebar { width: 240px; transition: opacity .15s; display: flex; flex-direction: column; min-height: 0; padding: 0 10px 10px; }
+.sidebar { position: relative; width: var(--sidebar); transition: opacity .15s; display: flex; flex-direction: column; min-height: 0; padding: 0 10px 10px; }
 .brand { display: flex; align-items: center; gap: 7px; padding: 0 6px 16px; font-size: 14px; }
 .brand svg { margin-right: 2px; }
 .brand span { color: var(--muted); }
@@ -215,6 +219,7 @@ img.agent-mark { background: none; object-fit: contain; }
 pre, code { font: 12px/1.55 var(--code-font); }
 
 .splitter { position: relative; background: var(--line); }
+.sidebar .splitter { position: absolute; inset: 0 0 0 auto; width: 0; background: none; }
 .splitter::after { content: ''; position: absolute; z-index: 6; inset: 0 -4px; cursor: col-resize; transition: background .12s; }
 .splitter:hover::after { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 

@@ -18,6 +18,7 @@ interface Props {
   onTeam(): void
   onSettings(): void
   onRemove(action: () => Promise<void>): void
+  onResize(e: React.PointerEvent<HTMLDivElement>): void
 }
 
 function age(iso: string): string {
@@ -27,7 +28,7 @@ function age(iso: string): string {
   return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function Sidebar({ projects, roles, selected, configured, hidden, onOpen, onNew, onConfigure, onAddProject, onTeam, onSettings, onRemove }: Props) {
+export function Sidebar({ projects, roles, selected, configured, hidden, onOpen, onNew, onConfigure, onAddProject, onTeam, onSettings, onRemove, onResize }: Props) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const toggle = (id: number): void => setExpanded((old) => {
     const next = new Set(old)
@@ -93,6 +94,7 @@ export function Sidebar({ projects, roles, selected, configured, hidden, onOpen,
         </button>
         <button className="icon" title="Settings (⌘,)" aria-label="Settings" onClick={onSettings}><Settings2 size={17} /></button>
       </div>
+      <div className="splitter" onPointerDown={onResize} />
     </nav>
   )
 }
