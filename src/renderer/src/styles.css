@@ -89,6 +89,8 @@ img.agent-mark { background: none; object-fit: contain; }
 .app.with-tools { grid-template-columns: var(--sidebar) minmax(0, 1fr) min(var(--tools), 100vw - 720px - var(--sidebar)); } .app.with-tools.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) min(var(--tools), 100vw - 720px); }
 .tools-pane { position: relative; display: grid; min-width: 0; min-height: 0; } .tools-pane .splitter { position: absolute; z-index: 1; inset: 0 auto 0 -4px; width: 0; background: none; }
 .tools { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-bottom: 8px; }
+/* Without the left sidebar, the main area has no margin of its own. */
+.no-sidebar .tools { padding-left: 8px; }
 .tools .bar { padding: 0 52px 0 12px; border: 0; }
 .tools section { display: flex; flex-direction: column; min-height: 0; margin: 0 8px 8px 0; border-radius: 13px; overflow: hidden; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .tools section:last-child { margin-bottom: 0; }
