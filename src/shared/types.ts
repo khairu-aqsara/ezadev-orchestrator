@@ -242,6 +242,8 @@ export interface Document {
 export type DocumentKind = 'prd' | 'tech_spec' | 'decisions'
 
 export interface Settings {
+  /** "system" follows the appearance of macOS. */
+  theme: 'system' | 'light' | 'dark'
   uiFont: string
   codeFont: string
   /** The user's own messages in the chat. */

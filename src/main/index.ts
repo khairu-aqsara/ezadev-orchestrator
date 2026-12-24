@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, shell } from 'electron'
 import type { Api, Approval, PlanLimit, SettingsTab } from '../shared/types.ts'
 import { clean, LocalAgents, loginShellEnv } from './agents.ts'
 import { Attachments } from './attachments.ts'
@@ -102,6 +102,7 @@ async function start(): Promise<void> {
   const data = app.getPath('userData')
   mkdirSync(data, { recursive: true })
   const store = new Store(join(data, 'orchestrator.db'))
+  nativeTheme.themeSource = store.settings().theme
   store.recoverInterrupted()
   const instructions = new Instructions(join(app.getAppPath(), 'resources/instructions'), join(data, 'instructions'))
   const board = new Board(store, instructions)
@@ -342,6 +343,7 @@ async function start(): Promise<void> {
     tools: () => agents.tools(),
     async saveSettings(settings) {
       store.saveSettings(settings)
+      nativeTheme.themeSource = settings.theme
       settingsChanged()
       engineRef.tick()
     },

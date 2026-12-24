@@ -19,6 +19,7 @@ const FONTS = [
   { key: 'agentFont', name: 'Agent responses', note: 'Replies in the chat and in task activity' },
   { key: 'codeFont', name: 'Code', note: 'Code, commands, and file names' }
 ] as const
+const THEMES = ['system', 'light', 'dark'] as const
 const SIZES = [12, 13, 14, 15, 16, 18]
 const LIMITS = [1, 2, 3, 4, 5, 6]
 
@@ -104,6 +105,10 @@ function Appearance({ settings, change }: TabProps) {
         </div>
       </section>
       <section className="group">
+        <div className="setting">
+          <span><strong>Theme</strong><small>System follows the appearance of macOS</small></span>
+          <Segments name="Theme" options={THEMES} value={settings.theme} onPick={(theme) => change({ theme })} />
+        </div>
         {FONTS.map(({ key, name, note }) => (
           <label key={key} className="setting">
             <span><strong>{name}</strong><small>{note}</small></span>
@@ -187,7 +192,7 @@ function About() {
   )
 }
 
-function Segments({ name, options, value, onPick }: { name: string; options: number[]; value: number; onPick(value: number): void }) {
+function Segments<T extends string | number>({ name, options, value, onPick }: { name: string; options: readonly T[]; value: T; onPick(value: T): void }) {
   return (
     <div className="segments" role="radiogroup" aria-label={name}>
       {options.map((n) => <button key={n} role="radio" aria-checked={n === value} onClick={() => onPick(n)}>{n}</button>)}

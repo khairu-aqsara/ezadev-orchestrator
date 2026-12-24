@@ -68,7 +68,7 @@ const ADDED_COLUMNS = {
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
 }
 const DEFAULT_SETTINGS: Settings = {
-  uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3, codegraph: false, rtk: false
+  theme: 'system', uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3, codegraph: false, rtk: false
 }
 
 /** News that the orchestrator has not read yet. */
