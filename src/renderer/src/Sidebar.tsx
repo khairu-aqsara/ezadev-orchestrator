@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Folder, FolderOpen, FolderPlus, Settings, Settings2, SquarePen, Trash2, UsersRound, X } from 'lucide-react'
 import type { Project, Role, Spending } from '../../shared/types.ts'
 import { api } from './api.ts'
@@ -28,12 +28,21 @@ function age(iso: string): string {
 }
 
 export function Sidebar({ projects, roles, selected, configured, hidden, onOpen, onNew, onConfigure, onAddProject, onTeam, onSettings, onRemove }: Props) {
-  const [closed, setClosed] = useState<Set<number>>(new Set())
-  const toggle = (id: number): void => setClosed((old) => {
+  const [expanded, setExpanded] = useState<Set<number>>(new Set())
+  const toggle = (id: number): void => setExpanded((old) => {
     const next = new Set(old)
     if (!next.delete(id)) next.add(id)
     return next
   })
+  const expand = (id: number): void => setExpanded((old) => new Set(old).add(id))
+  // A new conversation, or one opened from a notification, must not stay hidden. The one from the last time does.
+  const last = useRef(selected)
+  useEffect(() => {
+    if (selected === null || selected === last.current) return
+    last.current = selected
+    const project = projects.find((p) => p.conversations.some((c) => c.id === selected))
+    if (project) expand(project.id)
+  }, [selected])
   return (
     <nav className="sidebar" inert={hidden}>
       <div className="drag titlebar" />
@@ -44,7 +53,7 @@ export function Sidebar({ projects, roles, selected, configured, hidden, onOpen,
           <button className="icon" title="Add project" aria-label="Add project" onClick={onAddProject}><FolderPlus size={16} /></button>
         </header>
         {projects.map((p) => {
-          const isClosed = closed.has(p.id)
+          const isClosed = !expanded.has(p.id)
           return (
             <section key={p.id}>
               <header className="project" title={p.path}>
@@ -56,7 +65,7 @@ export function Sidebar({ projects, roles, selected, configured, hidden, onOpen,
                 <button className="icon hover-only" title="Remove project from the list" aria-label={`Remove ${p.name} from the list`}
                   onClick={() => confirm(`Remove "${p.name}" and all its conversations from the app?\nThe files in the project folder stay as they are.`) && onRemove(() => api.removeProject(p.id))}><X size={14} /></button>
                 <button className={`icon ${p.id === configured ? 'active' : ''}`} title="Project settings" aria-label={`Settings of ${p.name}`} onClick={() => onConfigure(p.id)}><Settings size={15} /></button>
-                <button className="icon" title="New conversation" aria-label={`New conversation in ${p.name}`} onClick={() => onNew(p.id)}><SquarePen size={15} /></button>
+                <button className="icon" title="New conversation" aria-label={`New conversation in ${p.name}`} onClick={() => { expand(p.id); onNew(p.id) }}><SquarePen size={15} /></button>
               </header>
               {!isClosed && p.conversations.map((c) => {
                 const Icon = PHASES[c.phase].icon
