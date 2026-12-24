@@ -62,6 +62,7 @@ const ADDED_COLUMNS = {
   },
   conversations: { orchestrator: 'TEXT' },
   runs: { tokens: 'INTEGER NOT NULL DEFAULT 0', cachedTokens: 'INTEGER NOT NULL DEFAULT 0', outputTokens: 'INTEGER NOT NULL DEFAULT 0', cost: 'REAL NOT NULL DEFAULT 0' },
+  run_items: { images: "TEXT NOT NULL DEFAULT '[]'" },
   roles: { backup: "TEXT NOT NULL DEFAULT 'null'", extra: "TEXT NOT NULL DEFAULT '[]'" },
   messages: { attachments: "TEXT NOT NULL DEFAULT '[]'" },
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
@@ -351,7 +352,16 @@ export class Store {
   }
 
   runItems(runId: number): RunItem[] {
-    return this.all('SELECT * FROM run_items WHERE runId = ? ORDER BY id', runId)
+    return this.all<Row>('SELECT * FROM run_items WHERE runId = ? ORDER BY id', runId).map((r) => ({ ...r, images: JSON.parse(r.images) }) as RunItem)
+  }
+
+  runImage(itemId: number, index: number): Attachment | undefined {
+    const row = this.get<Row>('SELECT images FROM run_items WHERE id = ?', itemId)
+    return row && JSON.parse(row.images)[index]
+  }
+
+  setRunImages(itemId: number, images: Attachment[]): void {
+    this.run('UPDATE run_items SET images = ? WHERE id = ?', JSON.stringify(images), itemId)
   }
 
   addRunItem(runId: number, kind: RunItem['kind'], text: string, key: string | null, status: string | null): number {

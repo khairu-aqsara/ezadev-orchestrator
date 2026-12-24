@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
-import { type Api, type Approval, OPENED_TYPES, type PlanLimit, type SettingsTab } from '../shared/types.ts'
+import type { Api, Approval, PlanLimit, SettingsTab } from '../shared/types.ts'
 import { clean, LocalAgents, loginShellEnv } from './agents.ts'
 import { Attachments } from './attachments.ts'
 import { Board } from './board.ts'
@@ -145,6 +145,7 @@ async function start(): Promise<void> {
   engine = new Engine(store, board, agents, changes, {
     stopped: (taskId) => dropApprovals((a) => a.taskId === taskId),
     changed,
+    keepImages: (id, images) => attachments.save(id, images),
     check: (command, cwd, signal) => runCheck(command, cwd, clean(env), signal),
     attention: (id, attention) => notify(id, store.conversation(id)?.title ?? '', attention),
     permission(role, actor, cwd, call) {
@@ -233,10 +234,12 @@ async function start(): Promise<void> {
       engineRef.userMessage(id, text, attachments.save(id, uploads))
     },
     readAttachment: async (messageId, index) => new Uint8Array(readFileSync(store.attachment(messageId, index)!.path)),
+    readRunImage: async (itemId, index) => new Uint8Array(readFileSync(store.runImage(itemId, index)!.path)),
     async openAttachment(messageId, index) {
       const { mime, path } = store.attachment(messageId, index)!
       if (!existsSync(path)) throw new Error(`The file was moved or deleted: ${path}`)
-      if (!OPENED_TYPES.includes(mime)) return shell.showItemInFolder(path)
+      // macOS runs a script that it opens.
+      if (mime !== 'application/pdf') return shell.showItemInFolder(path)
       const failure = await shell.openPath(path)
       if (failure) throw new Error(failure)
     },

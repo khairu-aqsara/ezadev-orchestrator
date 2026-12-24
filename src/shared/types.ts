@@ -94,8 +94,6 @@ export interface Upload {
 
 /** Images that models and the chat can show. Any other image is a plain file. */
 export const SHOWN_IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
-/** A click opens only these files, because macOS runs a script that it opens. */
-export const OPENED_TYPES = [...SHOWN_IMAGES, 'application/pdf']
 
 export interface Attachment {
   name: string
@@ -212,6 +210,8 @@ export interface RunItem {
   key: string | null
   text: string
   status: string | null
+  /** Images that the tool call read or made. */
+  images: Attachment[]
   createdAt: string
 }
 
@@ -365,6 +365,7 @@ export interface Api {
   readDocument(conversationId: number, kind: DocumentKind): Promise<string>
   sendMessage(conversationId: number, text: string, uploads: Upload[]): Promise<void>
   readAttachment(messageId: number, index: number): Promise<Uint8Array<ArrayBuffer>>
+  readRunImage(itemId: number, index: number): Promise<Uint8Array<ArrayBuffer>>
   openAttachment(messageId: number, index: number): Promise<void>
   setOrchestrator(conversationId: number, choice: AgentChoice | null): Promise<void>
   stopOrchestrator(conversationId: number): Promise<void>

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { FileText, X } from 'lucide-react'
-import { type Message, OPENED_TYPES, SHOWN_IMAGES, type Upload } from '../../shared/types.ts'
+import { type Message, SHOWN_IMAGES, type Upload } from '../../shared/types.ts'
 import { api } from './api.ts'
 
 /** Models refuse larger images, or make them smaller themselves. */
@@ -43,6 +44,27 @@ function Thumbnail({ name, mime, read }: { name: string; mime: string; read(): P
 
 const isImage = (mime: string): boolean => SHOWN_IMAGES.includes(mime)
 
+/** A click shows the image as large as the window allows. */
+export function Picture(image: { name: string; mime: string; read(): Promise<Uint8Array<ArrayBuffer>> }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [large, setLarge] = useState(false)
+  useEffect(() => { if (large) dialog.current?.showModal() }, [large])
+  return (
+    <>
+      <button type="button" className="image" title={`Enlarge ${image.name}`} onClick={() => setLarge(true)}><Thumbnail {...image} /></button>
+      {/* In the body, so that the styles of a thumbnail do not reach it. Escape closes only the image, and not the panel behind it. */}
+      {large && createPortal(
+        <dialog ref={dialog} className="lightbox" aria-label={image.name} onClose={() => setLarge(false)} onClick={() => dialog.current?.close()}
+          onKeyDown={(e) => { if (e.key === 'Escape') e.stopPropagation() }}>
+          <Thumbnail {...image} />
+          <p>{image.name}<button type="button" className="icon" aria-label="Close" title="Close (Esc)"><X size={17} /></button></p>
+        </dialog>,
+        document.body
+      )}
+    </>
+  )
+}
+
 /** Files that wait in the composer. */
 export function Uploads({ files, onRemove }: { files: Upload[]; onRemove(file: Upload): void }) {
   if (!files.length) return null
@@ -58,16 +80,18 @@ export function Uploads({ files, onRemove }: { files: Upload[]; onRemove(file: U
   )
 }
 
-/** Files of a sent message. A click opens an image or a PDF, and shows any other file in Finder. */
+/** Files of a message. A click enlarges an image, opens a PDF, and shows any other file in Finder. */
 export function Sent({ message, attempt }: { message: Message; attempt(action: () => Promise<unknown>): Promise<void> }) {
   if (!message.attachments.length) return null
   return (
     <div className="attachments">
-      {message.attachments.map((a, i) => (
-        <button key={a.path} className={isImage(a.mime) ? 'image' : 'file'} title={OPENED_TYPES.includes(a.mime) ? `Open ${a.name}` : `Show ${a.name} in Finder`} onClick={() => attempt(() => api.openAttachment(message.id, i))}>
-          {isImage(a.mime) ? <Thumbnail name={a.name} mime={a.mime} read={() => api.readAttachment(message.id, i)} /> : <><FileText size={16} /><span className="ellipsis">{a.name}</span></>}
-        </button>
-      ))}
+      {message.attachments.map((a, i) => (isImage(a.mime)
+        ? <Picture key={a.path} name={a.name} mime={a.mime} read={() => api.readAttachment(message.id, i)} />
+        : (
+          <button key={a.path} className="file" title={a.mime === 'application/pdf' ? `Open ${a.name}` : `Show ${a.name} in Finder`} onClick={() => attempt(() => api.openAttachment(message.id, i))}>
+            <FileText size={16} /><span className="ellipsis">{a.name}</span>
+          </button>
+        )))}
     </div>
   )
 }

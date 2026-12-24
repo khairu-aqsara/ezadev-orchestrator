@@ -1,9 +1,9 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, extname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import { type Attachment, type PlanLimit, SHOWN_IMAGES, type Usage } from '../shared/types.ts'
+import { type Attachment, type PlanLimit, SHOWN_IMAGES, type Upload, type Usage } from '../shared/types.ts'
 
 export interface LaunchSpec {
   command: string
@@ -38,6 +38,23 @@ export function toolTitle(call: ToolCallInfo, cwd?: string): string | undefined 
   if (title && typeof path === 'string' && (call.kind === 'read' || call.kind === 'edit') && !title.includes(basename(path)))
     title = `${title[0].toUpperCase()}${title.slice(1).split(/[:\s]/)[0]} ${path}`
   return (cwd ? title?.replaceAll(`${cwd}/`, '') : title) || undefined
+}
+
+const IMAGE_FILES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
+
+/** The image file that a tool call reads. */
+export function imagePath(call: ToolCallInfo, cwd: string): string | undefined {
+  const input = (call.rawInput ?? {}) as Record<string, unknown>
+  const path = input.file_path ?? input.filePath ?? input.path ?? call.locations?.[0]?.path
+  return call.kind === 'read' && typeof path === 'string' && extname(path).toLowerCase() in IMAGE_FILES ? resolve(cwd, path) : undefined
+}
+
+/** The images of a finished tool call. Command Code sends only the path, and a browser tool sends only the data. */
+export function toolImages(call: ToolCallInfo, path?: string): Upload[] {
+  const sent = ((call.content ?? []) as { content?: { type: string; mimeType: string; data: string } }[])
+    .flatMap(({ content: c }) => (c?.type === 'image' && SHOWN_IMAGES.includes(c.mimeType) ? [{ mime: c.mimeType, data: new Uint8Array(Buffer.from(c.data, 'base64')) }] : []))
+  if (path && existsSync(path)) return [{ name: basename(path), mime: IMAGE_FILES[extname(path).toLowerCase()], path }]
+  return sent.map((image) => ({ name: path ? basename(path) : `image.${image.mime.slice(6)}`, path: '', ...image }))
 }
 
 export interface SessionUpdate {

@@ -5,10 +5,10 @@ import { join, sep } from 'node:path'
 import type { Attachment, Upload } from '../shared/types.ts'
 
 /** macOS removes these files soon, such as a screenshot dragged from its preview. */
-const isTemporary = (path: string): boolean => realpathSync(path).startsWith(realpathSync(tmpdir()) + sep)
+const isTemporary = (path: string): boolean => [tmpdir(), '/tmp'].some((folder) => realpathSync(path).startsWith(realpathSync(folder) + sep))
 
 /**
- * Files that the user sent in the chat. An agent gets the user's own file, not a copy.
+ * Files that the user sent in the chat, and images that an agent read. An agent gets the user's own file, not a copy.
  * Copies are only for files that have no lasting place. They stay outside the project, so that no commit takes them.
  */
 export class Attachments {

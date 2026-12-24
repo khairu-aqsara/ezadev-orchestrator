@@ -122,7 +122,7 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onP
           return (
             <article key={m.id} className="orchestrator">
               {messages[i - 1]?.author === 'orchestrator' ? <span className="gutter" /> : <RoleAvatar role={orchestrator} size={28} />}
-              <Markdown text={m.text} />
+              {m.attachments.length ? <Sent message={m} attempt={attempt} /> : <Markdown text={m.text} />}
             </article>
           )
         })}

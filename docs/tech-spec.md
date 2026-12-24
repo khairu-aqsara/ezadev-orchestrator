@@ -66,7 +66,8 @@ renderer (React) --IPC--> main process
 | Role text is appended to Claude's prompt. Other agents get it in the first message | The default system prompt stays in force |
 | PNG, JPEG, GIF, and WebP images go to the agent inside the message, other files as links, and every attachment also as a path in the text | Command Code ignores a PDF inside the message. OpenCode guessed the content when it only had the path. Members get the path in a task |
 | An agent gets the path of the user's own file, not a copy. The app copies only a file without a lasting place, such as a pasted screenshot, and keeps a smaller JPEG of a large image for the model | The user chose this. The agent sees the current file, and cannot read it after the user moves it |
-| A click on a sent image or PDF opens it. Any other file is shown in Finder | macOS runs a script that it opens |
+| A click on an image enlarges it in the app, and a click on a PDF opens it. Any other file is shown in Finder | macOS runs a script that it opens |
+| An image that an agent reads is shown under the step of a member, and in the chat for the orchestrator. The rule for paths and copies is the one of attachments | Claude Code and OpenCode send the image, Command Code sends only its path, and a browser tool has no path |
 | A resumed session gets its model set again, also for the default | All three agents keep the last model of a session |
 | Claude and Command Code run in mode `default`. OpenCode gets `ask` for edits and commands | A profile in mode `auto` pushed to a remote without a question |
 

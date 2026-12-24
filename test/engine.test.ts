@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -87,6 +87,7 @@ function start(limits?: Limits): void {
       const task = store.tasks(id).find((t) => t.status === 'signoff' && !store.activeRuns(id).some((r) => r.taskId === t.id))
       if (task) try { engine.signOff(task.id) } catch { /* The run is about to end. */ }
     },
+    keepImages: (_, images) => images.map(({ name, mime, path, data }) => ({ name, mime, path: path || `copy of ${data!.length} bytes` })),
     stopped() {}, permission: () => permission(), attention: (_, a) => void calls.push(a.title),
     check: async (command) => ({ ok: await check(command), output: `output of ${command}`, seconds: 1 })
   }, limits)
@@ -482,6 +483,39 @@ test('attached files reach the orchestrator by path, and as files', async () => 
   engine.userMessage(conversation, 'and now?')
   await vi.waitFor(() => expect(later).toContain('and now?'))
   expect(later).toMatch(/<earlier_chat>[^]*\/files\/b\.pdf/)
+})
+
+test('an image that an agent reads is kept with the step of a member, and in the chat for the orchestrator', async () => {
+  const shot = join(dir, 'shot.png'), png = { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'AAEC' } }
+  writeFileSync(shot, '')
+  // The updates of Claude Code, of Command Code, and of a browser tool.
+  const look: Turn = (_, __, ___, update) => {
+    update!({ sessionUpdate: 'tool_call', toolCallId: 'a', kind: 'read', title: 'Read File', status: 'pending', rawInput: {} })
+    update!({ sessionUpdate: 'tool_call_update', toolCallId: 'a', title: 'Read shot.png', rawInput: { file_path: shot } })
+    update!({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed', content: [png] } as never)
+    update!({ sessionUpdate: 'tool_call', toolCallId: 'b', kind: 'read', title: 'Read', status: 'pending', rawInput: { file_path: 'shot.png' } })
+    update!({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed' })
+    update!({ sessionUpdate: 'tool_call', toolCallId: 'c', kind: 'other', title: 'screenshot', status: 'pending' })
+    update!({ sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed', content: [png] } as never)
+    update!({ sessionUpdate: 'tool_call', toolCallId: 'd', kind: 'edit', title: 'Write', status: 'completed', rawInput: { file_path: shot } })
+  }
+  const file = { name: 'shot.png', mime: 'image/png', path: shot }, copy = { name: 'image.png', mime: 'image/png', path: 'copy of 3 bytes' }
+  let later = ''
+  script = { implementor: [(...a) => { look(...a); submit(...a) }], reviewer: [approve], orchestrator: [() => {}, () => {}] }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  const [work] = store.taskRuns(store.tasks(conversation)[0].id)
+  expect(store.runItems(work.id).map((i) => i.images)).toEqual([[file], [file], [copy], []])
+  const second = store.createConversation(store.projectOf(conversation).id)
+  script = { orchestrator: [look, (_, p) => void (later = p)] }
+  engine.userMessage(second, 'look at it')
+  await vi.waitFor(() => expect(store.messages(second).flatMap((m) => m.attachments)).toEqual([file, file, copy]))
+  await vi.waitFor(() => expect(store.activeRuns(second)).toHaveLength(0))
+  // Another agent must not take them for files of the user.
+  store.updateConversation(second, { orchestrator: { agentId: 'other', model: '', effort: '' } })
+  engine.userMessage(second, 'and now?')
+  await vi.waitFor(() => expect(later).toContain('look at it'))
+  expect(later).not.toContain('shot.png')
 })
 
 test('a model chosen in one conversation applies there only, and keeps the session', async () => {

@@ -1,5 +1,5 @@
 import { isCovered, isSettled, isStarted, overlaps } from '../shared/scope.ts'
-import { type SessionUpdate, toLimits, type ToolCallInfo, toolTitle } from './acp.ts'
+import { imagePath, type SessionUpdate, toLimits, type ToolCallInfo, toolImages, toolTitle } from './acp.ts'
 import type { Actor, Board } from './board.ts'
 import type { CheckResult } from './checks.ts'
 import type { InboxItem, Store } from './db.ts'
@@ -7,7 +7,7 @@ import { editedProjectFiles } from './policy.ts'
 import { Background } from './background.ts'
 import { LIMITS, type Limits, Watchdog } from './watchdog.ts'
 import { MemberCommands } from './member-commands.ts'
-import type { AgentChoice, Attachment, BackgroundCommand, Role, Run, Task, Usage } from '../shared/types.ts'
+import type { AgentChoice, Attachment, BackgroundCommand, Role, Run, Task, Upload, Usage } from '../shared/types.ts'
 
 export interface AgentHandle {
   sessionId: string
@@ -41,6 +41,8 @@ export interface EngineHooks {
   changed(conversationId: number): void
   permission(role: Role, actor: Actor, cwd: string, call: ToolCallInfo): Promise<boolean>
   attention(conversationId: number, attention: Attention): void
+  /** Copies an image that has no lasting place on the disk. */
+  keepImages(conversationId: number, images: Upload[]): Attachment[]
   check(command: string, cwd: string, signal: AbortSignal): Promise<CheckResult>
 }
 
@@ -292,7 +294,7 @@ export class Engine {
     if (!tasks.every((t) => t.status === 'done' || t.status === 'cancelled')) return
     this.store.updateConversation(conversationId, { phase: 'finished' })
     // The orchestrator was not awake when the user sent tasks back.
-    const reported = this.store.messages(conversationId).findLast((m) => m.author === 'orchestrator')?.createdAt ?? ''
+    const reported = this.store.messages(conversationId).findLast((m) => m.author === 'orchestrator' && m.text)?.createdAt ?? ''
     const asked = tasks.flatMap((t) => this.store.events(t.id)
       .filter((e) => e.actor === 'User' && e.type === 'rejected' && e.createdAt > reported).map((e) => `T${t.seq}:\n${e.body}`))
     const rejections = tasks.flatMap((t) => this.store.events(t.id).filter((e) => e.type === 'rejected' && e.actor !== 'User' && e.createdAt > reported)
@@ -740,7 +742,7 @@ export class Engine {
   private introduction(conversationId: number, inbox: InboxItem[]): string {
     const team = this.store.roles().filter((r) => r.kind !== 'orchestrator').map((r) => `${r.id} (${r.kind}): ${r.name}`).join('\n')
     const pending = new Set(inbox.map((m) => this.withFiles(m)))
-    const history = this.store.messages(conversationId).map((m) => ({ author: m.author, text: this.withFiles(m) }))
+    const history = this.store.messages(conversationId).map((m) => ({ author: m.author, text: m.author === 'user' ? this.withFiles(m) : m.text }))
       .filter((m) => m.text && !pending.has(m.text)).slice(-HISTORY_MESSAGES)
     const { checks } = this.store.projectOf(conversationId)
     const parts = [`<team>\n${team}\n</team>`, `<project_checks>\n${checks ? checks.join('\n') || 'The user wants none.' : 'Not set yet.'}\n</project_checks>`]
@@ -754,7 +756,8 @@ export class Engine {
   }
 
   private orchestratorUpdate(conversationId: number, session: OrchestratorSession, update: SessionUpdate): void {
-    this.recorder(session.runId, conversationId)(update)
+    // The chat does not list the steps of the orchestrator, so its images are messages.
+    this.recorder(session.runId, conversationId, (_, images) => this.store.addMessage(conversationId, 'orchestrator', '', images))(update)
     if (update.sessionUpdate === 'tool_call') {
       session.messageId = null // Text after a tool call becomes a new message.
     } else if (update.sessionUpdate === 'agent_message_chunk' && update.content?.text) {
@@ -783,12 +786,14 @@ export class Engine {
   private recorders = new Map<number, (u: SessionUpdate) => void>()
 
   /** Stores what an agent does, so that the user can follow it. */
-  private recorder(runId: number, conversationId: number): (update: SessionUpdate) => void {
+  private recorder(
+    runId: number, conversationId: number, onImages = (itemId: number, images: Attachment[]): unknown => this.store.setRunImages(itemId, images)
+  ): (update: SessionUpdate) => void {
     const existing = this.recorders.get(runId)
     if (existing) return existing
     let open: { id: number; kind: 'text' | 'thought'; text: string } | null = null
     const { path } = this.store.projectOf(conversationId)
-    const calls = new Map<string, { id: number; title: string; status: string | null }>()
+    const calls = new Map<string, { id: number; title: string; status: string | null; kind?: string; image?: string }>()
     const record = (update: SessionUpdate): void => {
       if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
         const text = update.content?.text
@@ -806,7 +811,12 @@ export class Engine {
         const status = call.status ?? known?.status ?? 'pending'
         if (known) this.store.updateRunItem(known.id, title, status)
         const id = known?.id ?? this.store.addRunItem(runId, 'tool', title, call.toolCallId, status)
-        calls.set(call.toolCallId, { id, title, status })
+        // Claude Code sends the kind, the path, and the image in different updates.
+        const kind = call.kind ?? known?.kind
+        const image = imagePath({ ...call, kind }, path) ?? known?.image
+        calls.set(call.toolCallId, { id, title, status, kind, image })
+        const images = status === 'completed' && known?.status !== 'completed' ? toolImages(call, image) : []
+        if (images.length) onImages(id, this.hooks.keepImages(conversationId, images))
       } else return
       this.hooks.changed(conversationId)
     }

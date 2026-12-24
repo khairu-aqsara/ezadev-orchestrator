@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import type { Agent, DocumentKind, Role, Run, RunItem, Snapshot, Task, TaskDetail, TaskEvent, UsageRow } from '../../shared/types.ts'
 import { api } from './api.ts'
+import { Picture } from './Attachments.tsx'
 import { Changes } from './Changes.tsx'
 import { TaskSwitch, Track } from './BoardPane.tsx'
 import { DOCUMENTS } from './Chat.tsx'
@@ -212,6 +213,11 @@ function RunView({ run, roles, agents, waiting, open }: { run: Run & { items: Ru
           {item.kind === 'tool'
             ? <p className={`tool ${item.status}`}><ToolIcon text={item.text} size={14} /><code>{item.text}</code></p>
             : <div className={item.kind}><Markdown text={item.text} /></div>}
+          {item.images.length > 0 && (
+            <div className="attachments">
+              {item.images.map((a, n) => <Picture key={a.path} name={a.name} mime={a.mime} read={() => api.readRunImage(item.id, n)} />)}
+            </div>
+          )}
         </Fragment>
       ))}
       {run.error && <p className="run-error"><CircleX size={14} /><span>{run.error}</span></p>}
