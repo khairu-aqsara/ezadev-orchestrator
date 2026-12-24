@@ -96,7 +96,7 @@ export function isAllowed(call: ToolCallInfo, cwd: string, allowed: AllowRule[])
   return !!rule && allowed.some((a) => a.kind === rule.kind && (a.value === rule.value || (a.kind === 'folder' && rule.value.startsWith(a.value + sep))))
 }
 
-export function decide(call: ToolCallInfo, roleKind: Role['kind'], cwd: string): Decision {
+export function decide(call: ToolCallInfo, roleKind: Role['kind'], cwd: string, notesFolder: string | null = null): Decision {
   switch (call.kind) {
     case 'read':
     case 'search':
@@ -110,8 +110,7 @@ export function decide(call: ToolCallInfo, roleKind: Role['kind'], cwd: string):
       const paths = editedPaths(call, cwd)
       if (paths.length === 0) return roleKind === 'orchestrator' ? 'deny' : 'ask'
       if (roleKind === 'orchestrator') {
-        const journals = join(homedir(), 'Documents/Wiki/Journals')
-        const notes = paths.every((p) => p.endsWith('.md') && (inside(p, cwd) || inside(p, journals)))
+        const notes = paths.every((p) => p.endsWith('.md') && (inside(p, cwd) || (!!notesFolder && inside(p, notesFolder))))
         return notes && call.kind === 'edit' ? 'allow' : 'deny'
       }
       if (call.kind === 'delete') return 'ask'

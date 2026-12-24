@@ -150,7 +150,7 @@ async function start(): Promise<void> {
     check: (command, cwd, signal) => runCheck(command, cwd, clean(env), signal),
     attention: (id, attention) => notify(id, store.conversation(id)?.title ?? '', attention),
     permission(role, actor, cwd, call) {
-      const decision = decide(call, actor.kind, cwd)
+      const decision = decide(call, actor.kind, cwd, store.settings().notesFolder)
       if (decision !== 'ask') return Promise.resolve(decision === 'allow')
       const covered = (): boolean => isAllowed(call, cwd, store.projectOf(actor.conversationId).allowed)
       if (covered()) return Promise.resolve(true)
@@ -192,6 +192,12 @@ async function start(): Promise<void> {
       })
       const path = result.filePaths[0]
       return path ? store.addProject(basename(path), path) : null
+    },
+    async chooseNotesFolder() {
+      const result = await dialog.showOpenDialog((settingsWindow ?? window)!, {
+        properties: ['openDirectory', 'createDirectory'], message: 'Choose a folder for notes', buttonLabel: 'Choose'
+      })
+      return result.filePaths[0] ?? null
     },
     async removeProject(id) {
       const project = store.projects().find((p) => p.id === id)

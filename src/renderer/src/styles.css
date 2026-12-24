@@ -448,7 +448,7 @@ summary + .response-time { margin-top: 4px; }
 .allowed { margin: 10px 0 0; padding: 0; list-style: none; }
 .allowed li { display: flex; align-items: center; gap: 8px; } .allowed li + li { margin-top: 8px; }
 .allowed li > span { flex: 1; min-width: 0; } .allowed code { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; } .allowed .icon { flex: none; }
-.setting-note { padding: 0 16px 14px; max-width: 580px; color: var(--muted); }
+.setting-note { padding: 0 16px 14px; max-width: 580px; color: var(--muted); } .setting-note + .setting { border-top: 1px solid var(--line); }
 .about { display: grid; justify-items: center; margin-bottom: 24px; text-align: center; user-select: text; } .about h2 { margin-top: 8px; font-size: 21px; } .about small { color: var(--muted); }
 .about p { max-width: 520px; margin-top: 14px; line-height: 1.55; text-wrap: pretty; }
 .segments { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--well); }

@@ -253,6 +253,8 @@ export interface Settings {
   chatSize: number
   /** Most tasks that run at the same time in one project. */
   parallel: number
+  /** A folder outside the projects where the orchestrator edits Markdown files. Null for none. */
+  notesFolder: string | null
   /** Agents must use CodeGraph to find code. */
   codegraph: boolean
   /** Shell commands of agents run through RTK. */
@@ -367,6 +369,8 @@ export interface TaskDetail {
 export interface Api {
   projects(): Promise<Project[]>
   addProject(): Promise<Project | null>
+  /** Null when the user cancels. */
+  chooseNotesFolder(): Promise<string | null>
   removeProject(id: number): Promise<void>
   saveChecks(projectId: number, checks: string[]): Promise<void>
   saveLessons(projectId: number, lessons: string[]): Promise<void>

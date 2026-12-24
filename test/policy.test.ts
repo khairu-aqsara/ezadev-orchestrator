@@ -33,7 +33,11 @@ test('a gate edits nothing', () => expect(decide(edit(join(project, 'a.ts')), 'g
 
 test('the orchestrator edits Markdown notes only', () => {
   expect(decide(edit(join(project, 'docs/a.md')), 'orchestrator', project)).toBe('allow')
-  expect(decide(edit(join(homedir(), 'Documents/Wiki/Journals/Personal/x/journal.md')), 'orchestrator', project)).toBe('allow')
+  const notes = join(base, 'notes')
+  expect(decide(edit(join(notes, 'x/journal.md')), 'orchestrator', project, notes)).toBe('allow')
+  expect(decide(edit(join(notes, 'x/journal.md')), 'orchestrator', project)).toBe('deny')
+  expect(decide(edit(join(notes, 'x/run.sh')), 'orchestrator', project, notes)).toBe('deny')
+  expect(decide(edit(join(notes, 'x/journal.md')), 'worker', project, notes)).toBe('ask')
   expect(decide(edit(join(project, 'a.ts')), 'orchestrator', project)).toBe('deny')
   expect(decide(edit(join(base, 'a.md')), 'orchestrator', project)).toBe('deny')
 })

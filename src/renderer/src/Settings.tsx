@@ -66,7 +66,7 @@ export function SettingsWindow({ first }: { first: SettingsTab }) {
             <header className="bar drag"><div className="titles"><h1>{TABS[tab].name}</h1></div></header>
             <div className="team-body">
               {tab === 'appearance' && <Appearance settings={settings} change={change} />}
-              {tab === 'tasks' && <Tasks settings={settings} change={change} />}
+              {tab === 'tasks' && <Tasks settings={settings} change={change} attempt={attempt} />}
               {tab === 'tools' && <ToolsTab settings={settings} change={change} attempt={attempt} />}
               {tab === 'about' && <About />}
             </div>
@@ -163,7 +163,11 @@ function ToolsTab({ settings, change, attempt }: TabProps & { attempt(action: ()
   )
 }
 
-function Tasks({ settings, change }: TabProps) {
+function Tasks({ settings, change, attempt }: TabProps & { attempt(action: () => Promise<unknown>): Promise<void> }) {
+  const choose = () => attempt(async () => {
+    const notesFolder = await api.chooseNotesFolder()
+    if (notesFolder) change({ notesFolder })
+  })
   return (
     <section className="group">
       <div className="setting">
@@ -171,6 +175,14 @@ function Tasks({ settings, change }: TabProps) {
         <Segments name="Tasks at the same time" options={LIMITS} value={settings.parallel} onPick={(parallel) => change({ parallel })} />
       </div>
       <p className="setting-note">Tasks run together only when they change different files. A task that needs a file of another task waits until that task is done. More tasks at once use up your agent limits faster.</p>
+      <div className="setting">
+        <span>
+          <strong>Notes folder</strong><small>The orchestrator can edit Markdown files here without a question, for example a journal outside your projects.</small>
+          {settings.notesFolder && <small className="project-path">{settings.notesFolder}</small>}
+        </span>
+        {settings.notesFolder && <button className="icon" aria-label="Remove the notes folder" onClick={() => change({ notesFolder: null })}><X size={15} /></button>}
+        <button onClick={choose}>Choose…</button>
+      </div>
     </section>
   )
 }
