@@ -42,6 +42,8 @@ if ! mv "$new" "$target"; then
   exit 1
 fi
 rm -rf "$work"
+# An old copy left in dist is easy to open by mistake.
+[ -n "$(pids "$PWD/dist/.*")" ] || rm -rf dist
 echo "Installed: $target ($(git log -1 --format='%h %s')$([ -n "$(git status --porcelain)" ] && echo ', plus uncommitted changes'))"
 
 if [ -n "$(pids ".*")" ]; then
