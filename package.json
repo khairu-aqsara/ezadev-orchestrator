@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Desktop orchestrator that runs local coding agents through an SDLC workflow",
   "author": "Khairu Aqsara",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
