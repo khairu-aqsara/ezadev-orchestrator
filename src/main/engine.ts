@@ -750,6 +750,8 @@ export class Engine {
     if (lessons) parts.push(lessons)
     const docs = this.board.documents(conversationId)
     if (docs.length) parts.push(`<documents>\n${docs.map((d) => `${d.kind}: ${d.path}`).join('\n')}\n</documents>`)
+    const earlier = this.board.earlierDecisions(conversationId)
+    if (earlier.length) parts.push(`<earlier_decisions>\n${earlier.join('\n')}\n</earlier_decisions>`)
     if (this.store.tasks(conversationId).length) parts.push(`<board>\n${this.board.overview(conversationId)}\n</board>`)
     if (history.length) parts.push(`<earlier_chat>\n${history.map((m) => `${m.author}: ${m.text}`).join('\n\n')}\n</earlier_chat>`)
     return parts.join('\n\n') + '\n\n'

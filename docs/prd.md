@@ -35,6 +35,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 29. The user switches the board to a live view of the open conversation. It shows the whole team, who works on what with which agent and model, and each task as it moves between members. A sentence tells the latest move.
 30. When an agent asks for permission, the user denies it, allows it once, or always allows it in this project. "Always allow" covers only the exact command, the tool, or the folder that the card names. The settings of the project list these rules, and the user can remove them.
 31. Projects in the sidebar are collapsed when the app starts. Each project has its own settings page with its checks, lessons, and rules. It opens from the project in the sidebar.
+32. The orchestrator knows the decisions of earlier requests in the project. When a new request contradicts one, it asks the user which one holds.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

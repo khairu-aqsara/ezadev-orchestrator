@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { isStarted } from '../shared/scope.ts'
@@ -31,6 +31,7 @@ export interface BoardTool {
 export const REJECTION_LIMIT = 3
 /** Every member reads all lessons in every task. */
 const MAX_LESSONS = 15
+const REQUESTS = join('docs', 'orchestrator')
 const FILES: Record<DocumentKind, string> = { prd: 'prd.md', tech_spec: 'tech-spec.md', decisions: 'decisions.md' }
 
 /** An error whose text goes back to the agent, so that it can correct the call. */
@@ -96,11 +97,20 @@ export class Board {
     })
   }
 
+  /** The decision logs of the other requests in this project, newest first. The folder also has those of deleted conversations and of other clones. */
+  earlierDecisions(conversationId: number): string[] {
+    const root = join(this.store.projectOf(conversationId).path, REQUESTS)
+    if (!existsSync(root)) return []
+    const own = this.documentPath(conversationId, 'decisions')
+    return readdirSync(root).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+      .map((name) => join(root, name, FILES.decisions)).filter((path) => path !== own && existsSync(path))
+  }
+
   private writeDocument(conversation: Conversation, kind: DocumentKind, content: string, append = false): string {
     let dir = conversation.docsDir
     if (!dir) {
       const slug = conversation.title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-|-$/g, '')
-      dir = join('docs', 'orchestrator', `${conversation.createdAt.slice(0, 10)}-${conversation.id}-${slug || 'request'}`)
+      dir = join(REQUESTS, `${conversation.createdAt.slice(0, 10)}-${conversation.id}-${slug || 'request'}`)
       this.store.updateConversation(conversation.id, { docsDir: dir })
     }
     const folder = join(this.store.projectOf(conversation.id).path, dir)

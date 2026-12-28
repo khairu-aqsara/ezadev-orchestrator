@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -356,6 +356,25 @@ test('documents go into the project folder', () => {
   const docs = board.documents(conversation)
   expect(docs[0].path).toMatch(/docs\/orchestrator\/\d{4}-\d\d-\d\d-1-toko-online\/prd\.md$/)
   expect(readFileSync(docs[1].path, 'utf8')).toBe('- A. Reason: x.\n- B. Reason: y.\n')
+})
+
+test('a new request gets the decision logs of the other requests, newest first', async () => {
+  const project = store.projectOf(conversation)
+  const decide = (conversationId: number) => {
+    board.call({ conversationId, roleId: 'orchestrator', kind: 'orchestrator', taskId: null }, 'record_decision', { decision: 'A.', reason: 'x.' })
+    return board.documents(conversationId)[0].path
+  }
+  const old = join(project.path, 'docs/orchestrator/2020-01-01-9-login/decisions.md')
+  mkdirSync(join(old, '..'), { recursive: true })
+  writeFileSync(old, '- Use sessions. Reason: x.')
+  mkdirSync(join(project.path, 'docs/orchestrator/2020-01-02-10-no-decisions'))
+  const first = decide(conversation), second = store.createConversation(project.id), own = decide(second)
+  let intro = ''
+  script = { orchestrator: [(_, p) => void (intro = p)] }
+  engine.userMessage(second, 'next')
+  await vi.waitFor(() => expect(intro).toContain('next'))
+  expect(intro).toContain(`<earlier_decisions>\n${first}\n${old}\n</earlier_decisions>`)
+  expect(intro).toContain(`decisions: ${own}`)
 })
 
 /** A turn that waits until the test lets it finish. */
