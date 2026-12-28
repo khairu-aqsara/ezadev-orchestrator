@@ -26,7 +26,7 @@ The same goes for the optional tools below. If one is missing, the app shows you
 1. **You describe what you want.** The orchestrator asks about what is unclear and shows you the acceptance criteria.
 2. **It writes the plan.** You get a PRD, a tech spec, and tasks on a board. Work starts when you approve.
 3. **The team works.** Tasks that change different files run at the same time, up to the limit you set (1 to 6).
-4. **Each task is checked.** The app runs your project's own checks, such as a type check and the tests. Then the reviewer and the tester judge the task. A rejected task goes back with the reasons.
+4. **Each task is checked.** The app runs your project's own checks, such as a type check and the tests. Then the reviewer and the tester judge the task. Wrong work goes back with the reasons, and an unclear task goes to the orchestrator, who corrects it.
 5. **You sign off.** Only you can move a task to Done. The app can commit the files you choose, and it never pushes.
 
 The team has an orchestrator, analyst, architect, database engineer, implementor, reviewer, and tester. You choose the agent, model, and effort for each one.
@@ -35,12 +35,13 @@ The team has an orchestrator, analyst, architect, database engineer, implementor
 
 - **Board and live view:** follow each task as cards on a board, or as a moving map of the team.
 - **Backup agents:** another agent takes over when one fails, for example at its usage limit.
-- **Stronger agents:** a better model takes over a task after its work was rejected twice.
+- **Stronger agents:** choose a better model for a role, and it takes over a task after the second rejection or failed check.
+- **Earlier decisions:** the orchestrator knows what you decided in earlier requests of the project, and asks you when a new one contradicts it.
 - **Permissions:** deny a request, allow it once, or always allow it in that project.
 - **Changes:** see what each task changed, send files back with a comment, or undo a task.
 - **Project settings:** each project has its own checks, lessons for the team, and permission rules.
 - **Usage:** see the tokens and estimated cost of each request. The cost is calculated at API prices, so it is not what your subscription charges.
-- **Cost and usage page:** see what all projects cost by week, month, or year, split by project, model, task, and team member.
+- **Cost and usage page:** see what all projects cost by week, month, year, or all time, split by project, provider and model, task, and team member.
 - **Git and terminal:** see the branch, uncommitted files, and latest commits next to a terminal in the project folder.
 - **Your own instructions:** the app's instructions for the agents are in Markdown files that you can replace.
 
@@ -116,7 +117,7 @@ If you get it running on your system, a pull request is very welcome.
 
 ```bash
 pnpm dev         # run the app in development
-pnpm test        # board, engine, and permission rules, with a scripted agent
+pnpm test        # all tests, with a scripted agent instead of real ones
 pnpm typecheck
 pnpm dist        # build the app into dist/ without installing it
 pnpm smoke <empty folder> [claude|opencode|cmd]   # real agents, sends one short prompt each
@@ -124,7 +125,9 @@ pnpm smoke <empty folder> [claude|opencode|cmd]   # real agents, sends one short
 
 Set `EZADEV_DATA_DIR` to run with a separate database.
 
-The app uses Electron, React, TypeScript, and SQLite, and talks to the agents over the [Agent Client Protocol](https://agentclientprotocol.com). [docs/prd.md](docs/prd.md) lists what the app does, and [docs/tech-spec.md](docs/tech-spec.md) explains how it works and why.
+GitHub runs only `pnpm test` on each push to `main` and each pull request, so run `pnpm typecheck` and `pnpm build` yourself before you open one.
+
+The app uses Electron, React, TypeScript, and SQLite, and talks to the agents over the [Agent Client Protocol](https://agentclientprotocol.com). [docs/prd.md](docs/prd.md) lists what the app does, and [docs/tech-spec.md](docs/tech-spec.md) explains how it works and why. [CHANGELOG.md](CHANGELOG.md) lists what is new.
 
 ## License
 
