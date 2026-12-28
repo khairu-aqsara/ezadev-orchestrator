@@ -35,6 +35,7 @@ The team has an orchestrator, analyst, architect, database engineer, implementor
 
 - **Board and live view:** follow each task as cards on a board, or as a moving map of the team.
 - **Backup agents:** another agent takes over when one fails, for example at its usage limit.
+- **Stronger agents:** a better model takes over a task after its work was rejected twice.
 - **Permissions:** deny a request, allow it once, or always allow it in that project.
 - **Changes:** see what each task changed, send files back with a comment, or undo a task.
 - **Project settings:** each project has its own checks, lessons for the team, and permission rules.

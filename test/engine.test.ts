@@ -58,7 +58,7 @@ const task = (over: object = {}) => ({
 })
 const submit: Turn = (call) => void call('submit_work', { summary: 'made it', files: ['a.ts'], verification: 'npm test: ok', open_points: '' })
 const approve: Turn = (call) => void call('approve_task', { evidence: [{ criterion: 1, proof: 'a.ts:1' }, { criterion: 2, proof: 'npm test' }] })
-const reject: Turn = (call) => void call('reject_task', { reasons: ['a.ts: wrong sum'] })
+const reject: Turn = (call) => void call('reject_task', { cause: 'wrong_work', reasons: ['a.ts: wrong sum'] })
 const statuses = () => store.tasks(conversation).map((t) => t.status)
 const phase = () => store.conversation(conversation)!.phase
 const plan = (...tasks: object[]): Turn[] => [(c) => void c('create_tasks', { tasks }), (c) => void c('start_work')]
@@ -96,7 +96,7 @@ function start(limits?: Limits): void {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ezadev-'))
   store = new Store(':memory:')
-  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, instructions: '', agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null })
+  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, instructions: '', agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null, stronger: null })
   board = new Board(store, new Instructions('resources/instructions', join(dir, 'instructions')))
   start()
   conversation = store.createConversation(store.addProject('p', dir).id)
@@ -796,6 +796,59 @@ test('another choice of the user ends the use of the backup', async () => {
   await runPlan(task())
   await vi.waitFor(() => expect(phase()).toBe('finished'))
   expect(who('implementor')).toEqual(['fake', 'spare', 'new'])
+})
+
+const stronger = (role: string) => store.saveRole({ ...store.role(role)!, stronger: { agentId: 'fake', model: 'big', effort: 'high' } })
+const models = (role: string) => opened.filter((o) => o.role === role).map((o) => o.model)
+
+test('after the second rejection the stronger agent takes over in a new session and keeps the task, also after a restart', async () => {
+  const seen: string[] = []
+  stronger('implementor')
+  const work: Turn = (c, p, e) => { seen.push(p); submit(c, p, e) }
+  const last: Turn = (c, p, e) => { reject(c, p, e); (engine as any).bound.clear() }
+  script = {
+    orchestrator: [(c) => void c('unblock_task', { task: 'T1', guidance: 'use integers' }), () => {}],
+    implementor: [work, work, work, work, work], reviewer: [reject, reject, last, approve]
+  }
+  await runPlan(task(), task({ gates: [], depends_on: ['T1'] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(models('implementor')).toEqual(['', '', 'big', 'big', ''])
+  const sessions = opened.filter((o) => o.role === 'implementor').map((o) => o.sessionId !== null)
+  expect(sessions).toEqual([false, true, false, true, false])
+  expect(seen[2]).toContain('You take over T1 from another agent. Its work was rejected 2 times')
+  expect(seen[2]).toContain('a.ts: wrong sum')
+  expect(seen[3]).toContain('use integers')
+  expect(store.messages(conversation).map((m) => m.text)).toContain('Reviewer rejected T1. After 2 rejections, the stronger agent of Implementor takes over.')
+})
+
+test('failed checks count for the escalation, and the backup helps out when the stronger agent fails', async () => {
+  setChecks('unit')
+  store.saveRole({ ...store.role('implementor')!, stronger: { agentId: 'strong', model: 'big', effort: '' } })
+  backup('implementor')
+  failAgent = 'strong'
+  let runs = 0
+  check = () => ++runs > 2
+  script = { orchestrator: [() => {}], implementor: [submit, submit, submit] }
+  await runPlan(task({ gates: [] }))
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(who('implementor')).toEqual(['fake', 'fake', 'strong', 'spare'])
+})
+
+test('an unclear task goes to the orchestrator and does not count for the escalation', async () => {
+  let event = '', fixed = ''
+  stronger('implementor')
+  const unclear: Turn = (c) => void c('reject_task', { cause: 'unclear_task', reasons: ['Criterion 1 has two meanings'] })
+  script = {
+    orchestrator: [(c, p) => { event = p; c('update_task', { task: 'T1', description: 'Sum in cents' }); c('unblock_task', { task: 'T1', guidance: 'cents it is' }) }, () => {}],
+    implementor: [submit, submit, (c, p, e) => { fixed = p; submit(c, p, e) }], reviewer: [reject, unclear, approve]
+  }
+  await runPlan(task())
+  await vi.waitFor(() => expect(phase()).toBe('finished'))
+  expect(event).toContain('because the task itself is unclear:\n- Criterion 1 has two meanings')
+  expect(fixed).toContain('Sum in cents')
+  expect(fixed).toContain('cents it is')
+  expect(models('implementor')).toEqual(['', '', ''])
+  expect(store.tasks(conversation)[0].rejections).toBe(1)
 })
 
 test('the backup continues a conversation with its history until the user goes back', async () => {

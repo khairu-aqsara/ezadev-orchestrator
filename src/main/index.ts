@@ -135,7 +135,7 @@ async function start(): Promise<void> {
   })
   if (store.roles().length === 0)
     for (const role of DEFAULT_ROLES)
-      store.saveRole({ ...role, instructions: '', agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, extra: [], backup: null })
+      store.saveRole({ ...role, instructions: '', agentId: agents.agents[0]?.id ?? '', model: '', effort: '', builtin: true, extra: [], backup: null, stronger: null })
   // Earlier versions kept the text of a role in the database.
   for (const role of store.roles()) if (role.instructions) {
     instructions.saveRole(role.id, role.instructions)

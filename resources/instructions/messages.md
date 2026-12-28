@@ -57,6 +57,12 @@ The board has not received a call from you, so {task} is still open. If an actio
 {who} rejected your work on {task}. Fix these points, check the result, and call submit_work again:
 {reasons}
 
+## take-over-rejected
+You take over {task} from another agent. Its work was rejected {count} times, the last time by {who}:
+{reasons}
+
+The thread has the earlier rejections. Call get_changes to see the work so far. Find out why the earlier fixes failed before you edit, and keep what is right. Then fix these points, check the result, and call submit_work.
+
 ## check-failed
 If your task did not cause this, call ask_orchestrator.
 
@@ -100,6 +106,11 @@ The team starts now. End your turn. The app wakes you when it needs you.
 {task} "{title}" was rejected {count} times, so the app stopped it. Latest reasons:
 {reasons}
 Find the cause. Then call unblock_task with guidance, or ask the user.
+
+## task-unclear
+{who} rejected {task} "{title}", because the task itself is unclear:
+{reasons}
+Correct the task with update_task, then call unblock_task and say what changed. When only the user can decide, or when a criterion must change, ask the user first.
 
 ## blocked
 {task} "{title}" is blocked: {reason}

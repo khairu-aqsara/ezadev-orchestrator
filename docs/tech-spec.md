@@ -20,6 +20,8 @@ renderer (React) --IPC--> main process
 | After a turn without a call, the app reminds the agent twice, then blocks the task | A silent agent must not look like a finished one |
 | The app returns a rejected task to the assignee and the orchestrator is not woken | It saves one model run per rejection |
 | The third rejection blocks the task and wakes the orchestrator | It stops endless loops |
+| After the second rejection, the `stronger` agent of the role gets the task in a new session and keeps it (`escalated`, `reject` in `src/main/board.ts`, `assign` in `src/main/engine.ts`). A crash does not count. The backup handles that | A model does not know its own limits and reports success for wrong work, so only failed checks and rejections count. The old session holds the wrong idea. The stronger agent gets one try before the limit |
+| `reject_task` needs a `cause`. An `unclear_task` blocks the task and wakes the orchestrator at once, and does not count as a rejection of the work (`returnUnclear`) | A stronger model would only guess better at a task with two meanings |
 | The assignee resumes its session. A gate starts an empty one | The assignee keeps its context. The gate judges files, not memory |
 | An agent is stuck after 10 minutes without an update, or after 30 minutes when a tool call runs (`src/main/watchdog.ts`). Waiting for the user and the sleep of the computer do not count | A build reports nothing until its end. A stuck agent keeps its files and its place |
 | A failed run starts once more in the same session, with the error in the prompt. The second failure blocks the task. The orchestrator gets the same second try | Most crashes are temporary. The error tells the agent not to repeat a command that hangs |

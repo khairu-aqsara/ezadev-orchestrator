@@ -39,7 +39,7 @@ const work = { summary: 's', files: [], verification: 'v', open_points: '' }
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ezadev-'))
   store = new Store(':memory:')
-  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, instructions: '', agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null })
+  for (const r of DEFAULT_ROLES) store.saveRole({ ...r, instructions: '', agentId: 'fake', model: '', effort: '', builtin: true, extra: [], backup: null, stronger: null })
   board = new Board(store, new Instructions('resources/instructions', join(dir, 'instructions')))
   conversation = store.createConversation(store.addProject('p', dir).id)
   store.addMessage(conversation, 'user', 'criterion: c')

@@ -99,7 +99,7 @@ const inCode = (command: string): string => `\`\` ${command.replace(/\s+/g, ' ')
 const keyOf = ({ agentId, model, effort }: AgentChoice): string => JSON.stringify([agentId, model, effort])
 const memberOf = (role: Role, choice: AgentChoice): string => `${role.id}:${keyOf(choice)}`
 const teamOf = ({ agentId, model, effort, extra }: Role): AgentChoice[] => [{ agentId, model, effort }, ...extra]
-const settingsOf = (role: Role): string => JSON.stringify([teamOf(role), role.backup])
+const settingsOf = (role: Role): string => JSON.stringify([teamOf(role), role.backup, role.stronger])
 
 interface OrchestratorSession {
   handle: AgentHandle | null
@@ -200,6 +200,10 @@ export class Engine {
   private assign(step: string, role: Role, task: Task, review: boolean): Role {
     const known = this.withAgent(step, role)
     if (known !== role) return known
+    if (!review && task.escalated && role.stronger) {
+      this.bind(step, role, role.stronger)
+      return { ...role, ...role.stronger }
+    }
     const team = teamOf(role)
     // The session of a worker knows the task. The app can have restarted since.
     const own = review ? [] : team.filter((c) => c.agentId === task.sessionAgent && !this.isResting(c))
@@ -317,7 +321,8 @@ export class Engine {
       this.hooks.changed(task.conversationId)
       return this.tick()
     }
-    const step = `${task.id}:${chosen.id}`
+    // Its own step after an escalation, so that the agent whose work was rejected is not bound to it.
+    const step = `${task.id}:${chosen.id}${!review && task.escalated ? ':stronger' : ''}`
     const role = purpose === 'check' ? chosen : this.assign(step, chosen, task, review)
     const member = purpose === 'check' ? null : memberOf(role, role)
     if (member) this.lastUse.set(member, ++this.uses)

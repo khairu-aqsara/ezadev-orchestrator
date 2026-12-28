@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { Agent, AgentChoice, InstructionFile, Role } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
@@ -11,7 +11,7 @@ const KINDS: Record<Role['kind'], string> = {
   gate: 'Checks results. Can approve or reject'
 }
 
-const agentsOf = (role: Role): string[] => [role, ...role.extra, ...(role.backup ? [role.backup] : [])].map((c) => c.agentId)
+const agentsOf = (role: Role): string[] => [role, ...role.extra, ...(role.backup ? [role.backup] : []), ...(role.stronger ? [role.stronger] : [])].map((c) => c.agentId)
 
 interface Props {
   roles: Role[]
@@ -54,6 +54,24 @@ function TeamInstructions({ attempt }: Pick<Props, 'attempt'>) {
   )
 }
 
+/** An agent that a role uses only in a special case. */
+function SpareAgent({ title, use, value, agents, options, load, first, onPick, children }: {
+  title: string; use: string; value: AgentChoice | null; agents: Agent[]; children: ReactNode
+  /** The choice that the switch starts with. */ first(): AgentChoice; onPick(choice: AgentChoice | null): void
+} & Pick<ReturnType<typeof useAgentOptions>, 'options' | 'load'>) {
+  return (
+    <details>
+      <summary><ChevronRight size={13} className="chevron" />{title}: {value ? agents.find((a) => a.id === value.agentId)?.label ?? 'not found' : 'none'}</summary>
+      <p className="muted">{children}</p>
+      <label className="check">
+        <input type="checkbox" checked={!!value} onChange={(e) => onPick(e.target.checked ? first() : null)} />
+        {use}
+      </label>
+      {value && <AgentFields value={value} agents={agents} known={options[value.agentId]} onRetry={() => load(value.agentId, true)} onPick={onPick} />}
+    </details>
+  )
+}
+
 export function Team({ roles, agents, onChange, attempt }: Props) {
   const { options, load } = useAgentOptions()
   useEffect(() => roles.flatMap(agentsOf).forEach((id) => load(id)), [roles])
@@ -66,7 +84,7 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
   const another = (used: string[]): AgentChoice => ({ agentId: (agents.find((a) => !used.includes(a.id)) ?? agents[0])?.id ?? '', model: '', effort: '' })
   const add = () => save({
     id: `role_${Date.now().toString(36)}`, name: 'New role', kind: 'worker', agentId: roles[0]?.agentId ?? '', model: '', effort: '',
-    instructions: '', builtin: false, extra: [], backup: null
+    instructions: '', builtin: false, extra: [], backup: null, stronger: null
   })
 
   return (
@@ -113,18 +131,16 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
                   <p className="muted">{role.extra.length ? 'They share the tasks. Each task goes to the agent with the least to do.' : 'Add one to share the tasks of this role.'}</p>
                 </div>
               )}
-              <details>
-                <summary><ChevronRight size={13} className="chevron" />Backup: {role.backup ? agents.find((a) => a.id === role.backup!.agentId)?.label ?? 'not found' : 'none'}</summary>
-                <p className="muted">Takes over when an agent above fails, for example at its usage limit. It starts without the memory of the other one, from the task and the changes so far.</p>
-                <label className="check">
-                  <input type="checkbox" checked={!!role.backup} onChange={(e) => save({
-                    ...role, backup: e.target.checked ? another([role.agentId, ...role.extra.map((c) => c.agentId)]) : null
-                  })} />
-                  Use a backup
-                </label>
-                {role.backup && <AgentFields value={role.backup} agents={agents} known={options[role.backup.agentId]} onRetry={() => load(role.backup!.agentId, true)}
-                  onPick={(backup) => save({ ...role, backup })} />}
-              </details>
+              <SpareAgent title="Backup" use="Use a backup" value={role.backup} agents={agents} options={options} load={load}
+                first={() => another([role.agentId, ...role.extra.map((c) => c.agentId)])} onPick={(backup) => save({ ...role, backup })}>
+                Takes over when an agent above fails, for example at its usage limit. It starts without the memory of the other one, from the task and the changes so far.
+              </SpareAgent>
+              {role.kind === 'worker' && (
+                <SpareAgent title="Stronger agent" use="Use a stronger agent" value={role.stronger} agents={agents} options={options} load={load}
+                  first={() => ({ agentId: role.agentId, model: role.model, effort: role.effort })} onPick={(stronger) => save({ ...role, stronger })}>
+                  Takes over a task after the second rejection, in a new session. Choose a better model or a higher effort. If its work is rejected too, the orchestrator looks for the cause.
+                </SpareAgent>
+              )}
               <details>
                 <summary><ChevronRight size={13} className="chevron" />Role instructions</summary>
                 <p className="muted">Added on top of the agent's CLAUDE.md. It does not replace it.</p>

@@ -29,6 +29,8 @@ export interface BoardTool {
 }
 
 export const REJECTION_LIMIT = 3
+/** From this rejection on, the stronger agent of the role has the task. It gets one try before the limit. */
+const ESCALATE_AT = REJECTION_LIMIT - 1
 /** Every member reads all lessons in every task. */
 const MAX_LESSONS = 15
 const REQUESTS = join('docs', 'orchestrator')
@@ -168,17 +170,35 @@ export class Board {
     const rejections = task.rejections + 1
     this.store.addEvent(task.id, actorName, 'rejected', reasons)
     const stuck = rejections % REJECTION_LIMIT === 0
+    const role = this.store.role(task.roleId)
+    const escalates = !task.escalated && rejections >= ESCALATE_AT && !!role?.stronger
     this.store.updateTask(task.id, {
       status: stuck ? 'blocked' : 'rejected', rejections, gateIndex: 0, exclusive: false, unchecked: false,
-      pendingNote: this.texts.message('rejected', { who: actorName, task: label(task), reasons })
+      // The stronger agent starts without the session that led to the rejected work.
+      ...(escalates && { escalated: true, sessionId: null }),
+      pendingNote: escalates ? this.texts.message('take-over-rejected', { task: label(task), count: rejections, who: actorName, reasons })
+        : this.texts.message('rejected', { who: actorName, task: label(task), reasons })
     })
     if (stuck)
       this.store.pushInbox(task.conversationId, 'board',
         this.texts.message('rejected-too-often', { task: label(task), title: task.title, count: rejections, reasons }))
     this.store.addMessage(task.conversationId, 'system',
       stuck ? `${label(task)} was rejected ${rejections} times and is on hold. The orchestrator looks for the cause.`
-        : `${actorName} rejected ${label(task)}. It goes back to the assignee.`)
+        : escalates ? `${actorName} rejected ${label(task)}. After ${rejections} rejections, the stronger agent of ${role!.name} takes over.`
+          : `${actorName} rejected ${label(task)}. It goes back to the assignee.`)
     return this.texts.message(stuck ? 'rejection-to-orchestrator' : 'rejection-recorded')
+  }
+
+  /** The task is at fault and not the work, so another try or a stronger agent does not help. The orchestrator corrects the task. */
+  private returnUnclear(task: Task, actorName: string, reasons: string): string {
+    this.store.addEvent(task.id, actorName, 'rejected', `The task is unclear:\n${reasons}`)
+    this.store.updateTask(task.id, {
+      status: 'blocked', gateIndex: 0, exclusive: false, unchecked: false,
+      pendingNote: this.texts.message('rejected', { who: actorName, task: label(task), reasons })
+    })
+    this.store.pushInbox(task.conversationId, 'board', this.texts.message('task-unclear', { who: actorName, task: label(task), title: task.title, reasons }))
+    this.store.addMessage(task.conversationId, 'system', `${actorName} rejected ${label(task)}, because the task is unclear. The orchestrator corrects it.`)
+    return this.texts.message('rejection-to-orchestrator')
   }
 
   /** Records the result of the project's checks after a handover. A failure goes back to the assignee, and no gate has to run. */
@@ -452,7 +472,7 @@ export class Board {
           gateIndex: 0, criteria: args.acceptance_criteria ?? task.criteria,
           files: this.checkFiles(args.files ?? task.files), runChecks: args.run_checks ?? task.runChecks, parked: isStarted(task),
           // A fresh session, so that the assignee reads the new text.
-          sessionId: null
+          sessionId: null, escalated: task.escalated && roleId === task.roleId
         })
         return `${label(task)} updated.`
       }
@@ -634,11 +654,16 @@ export class Board {
     },
     {
       name: 'reject_task', kinds: ['gate'],
-      description: 'Send the task back to the assignee.',
-      schema: { reasons: z.array(z.string().min(1)).min(1).describe('One problem per item: file, what is wrong, what is expected') },
-      handle: (a, { reasons }) => {
+      description: 'Reject the task. Wrong work goes back to the assignee, and an unclear task goes to the orchestrator.',
+      schema: {
+        cause: z.enum(['wrong_work', 'unclear_task']).describe('wrong_work: the assignee can fix every point with the task as it is written. unclear_task: a criterion or the description contradicts something or has two meanings, so the task itself must change first'),
+        reasons: z.array(z.string().min(1)).min(1).describe('One problem per item: file, what is wrong, what is expected. For an unclear task: the text that is unclear and what has to be decided')
+      },
+      handle: (a, { cause, reasons }) => {
         this.requireCodeGraph(a)
-        return this.reject(this.own(a, 'in_review'), this.actorName(a), reasons.map((r: string) => `- ${r}`).join('\n'))
+        const task = this.own(a, 'in_review')
+        const list = reasons.map((r: string) => `- ${r}`).join('\n')
+        return cause === 'unclear_task' ? this.returnUnclear(task, this.actorName(a), list) : this.reject(task, this.actorName(a), list)
       }
     }
   ]

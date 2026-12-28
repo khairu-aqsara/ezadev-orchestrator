@@ -2,11 +2,11 @@ import { expect, test } from 'vitest'
 import type { Role, Snapshot, Task, TaskEvent } from '../src/shared/types.ts'
 import { activityOf, ambient, arrange, begin, CHECKS, DONE, ORCHESTRATOR, type Story, tell, USER, wire } from '../src/renderer/src/story.ts'
 
-const role = (id: string, name: string, kind: Role['kind']): Role => ({ id, name, kind, agentId: 'claude', model: '', effort: '', instructions: '', builtin: true, extra: [], backup: null })
+const role = (id: string, name: string, kind: Role['kind']): Role => ({ id, name, kind, agentId: 'claude', model: '', effort: '', instructions: '', builtin: true, extra: [], backup: null, stronger: null })
 const roles = [role('orchestrator', 'Orchestrator', 'orchestrator'), role('implementor', 'Implementor', 'worker'), role('reviewer', 'Reviewer', 'gate'), role('tester', 'Tester', 'gate')]
 const task = (fields: Partial<Task>): Task => ({
   id: 1, conversationId: 1, seq: 1, title: 'Fix the login', description: '', roleId: 'implementor', status: 'todo', criteria: [], gates: ['reviewer', 'tester'], gateIndex: 0,
-  dependsOn: [], files: [], parked: false, exclusive: false, runChecks: true, unchecked: false, held: false, undone: false, rejections: 0, sessionId: null, sessionAgent: null, pendingNote: null, updatedAt: '', ...fields
+  dependsOn: [], files: [], parked: false, exclusive: false, runChecks: true, unchecked: false, held: false, escalated: false, undone: false, rejections: 0, sessionId: null, sessionAgent: null, pendingNote: null, updatedAt: '', ...fields
 })
 const event = (id: number, actor: string, type: TaskEvent['type'], body = ''): TaskEvent => ({ id, taskId: 1, actor, type, body, createdAt: '' })
 const snapshot = (tasks: Task[], events: TaskEvent[] = [], more: Partial<Snapshot> = {}): Snapshot =>

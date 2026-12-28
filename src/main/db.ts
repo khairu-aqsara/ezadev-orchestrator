@@ -58,12 +58,12 @@ const ADDED_COLUMNS = {
   tasks: {
     files: "TEXT NOT NULL DEFAULT '[]'", parked: 'INTEGER NOT NULL DEFAULT 0', exclusive: 'INTEGER NOT NULL DEFAULT 0',
     runChecks: 'INTEGER NOT NULL DEFAULT 1', unchecked: 'INTEGER NOT NULL DEFAULT 0', undone: 'INTEGER NOT NULL DEFAULT 0',
-    held: 'INTEGER NOT NULL DEFAULT 0'
+    held: 'INTEGER NOT NULL DEFAULT 0', escalated: 'INTEGER NOT NULL DEFAULT 0'
   },
   conversations: { orchestrator: 'TEXT' },
   runs: { tokens: 'INTEGER NOT NULL DEFAULT 0', cachedTokens: 'INTEGER NOT NULL DEFAULT 0', outputTokens: 'INTEGER NOT NULL DEFAULT 0', cost: 'REAL NOT NULL DEFAULT 0' },
   run_items: { images: "TEXT NOT NULL DEFAULT '[]'" },
-  roles: { backup: "TEXT NOT NULL DEFAULT 'null'", extra: "TEXT NOT NULL DEFAULT '[]'" },
+  roles: { backup: "TEXT NOT NULL DEFAULT 'null'", stronger: "TEXT NOT NULL DEFAULT 'null'", extra: "TEXT NOT NULL DEFAULT '[]'" },
   messages: { attachments: "TEXT NOT NULL DEFAULT '[]'" },
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
 }
@@ -101,7 +101,8 @@ const withAttachments = <T>(r: Row): T => ({ ...r, attachments: JSON.parse(r.att
 const toTask = (r: Row): Task =>
   ({
     ...r, criteria: JSON.parse(r.criteria), gates: JSON.parse(r.gates), dependsOn: JSON.parse(r.dependsOn), files: JSON.parse(r.files),
-    parked: !!r.parked, exclusive: !!r.exclusive, runChecks: !!r.runChecks, unchecked: !!r.unchecked, undone: !!r.undone, held: !!r.held
+    parked: !!r.parked, exclusive: !!r.exclusive, runChecks: !!r.runChecks, unchecked: !!r.unchecked, undone: !!r.undone, held: !!r.held,
+    escalated: !!r.escalated
   }) as Task
 
 export class Store {
@@ -430,7 +431,7 @@ export class Store {
   // Team and cache
 
   roles(): Role[] {
-    return this.all<Row>('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, builtin: !!r.builtin, backup: JSON.parse(r.backup), extra: JSON.parse(r.extra) }) as Role)
+    return this.all<Row>('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, builtin: !!r.builtin, backup: JSON.parse(r.backup), stronger: JSON.parse(r.stronger), extra: JSON.parse(r.extra) }) as Role)
   }
 
   role(id: string): Role | undefined {
@@ -439,10 +440,10 @@ export class Store {
 
   saveRole(r: Role): void {
     this.run(
-      `INSERT INTO roles (id, name, kind, agentId, model, effort, instructions, builtin, backup, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO roles (id, name, kind, agentId, model, effort, instructions, builtin, backup, stronger, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind, agentId = excluded.agentId,
-         model = excluded.model, effort = excluded.effort, instructions = excluded.instructions, backup = excluded.backup, extra = excluded.extra`,
-      r.id, r.name, r.kind, r.agentId, r.model, r.effort, r.instructions, r.builtin ? 1 : 0, JSON.stringify(r.backup), JSON.stringify(r.extra)
+         model = excluded.model, effort = excluded.effort, instructions = excluded.instructions, backup = excluded.backup, stronger = excluded.stronger, extra = excluded.extra`,
+      r.id, r.name, r.kind, r.agentId, r.model, r.effort, r.instructions, r.builtin ? 1 : 0, JSON.stringify(r.backup), JSON.stringify(r.stronger), JSON.stringify(r.extra)
     )
   }
 

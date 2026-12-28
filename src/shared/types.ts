@@ -49,6 +49,8 @@ export interface Role extends AgentChoice {
   extra: AgentChoice[]
   /** Takes over after an agent of the role failed. Null for none. */
   backup: AgentChoice | null
+  /** Takes over a task whose work was rejected too often. Null for none. */
+  stronger: AgentChoice | null
 }
 
 export interface Project {
@@ -142,7 +144,10 @@ export interface Task {
   held: boolean
   /** The user took its changes out of the project again. */
   undone: boolean
+  /** How often the work was rejected. A rejection because of an unclear task does not count. */
   rejections: number
+  /** The stronger agent of the role has the task now. */
+  escalated: boolean
   sessionId: string | null
   sessionAgent: string | null
   /** Text the assignee receives when its next run starts. */
