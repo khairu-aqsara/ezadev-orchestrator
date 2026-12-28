@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS roles (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, agentId TEXT NOT NULL,
   model TEXT NOT NULL, effort TEXT NOT NULL, instructions TEXT NOT NULL, builtin INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS session_costs (sessionId TEXT PRIMARY KEY, total REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS deleted_usage (
+  id INTEGER PRIMARY KEY, startedAt TEXT NOT NULL, cost REAL NOT NULL, tokens INTEGER NOT NULL, cachedTokens INTEGER NOT NULL, outputTokens INTEGER NOT NULL,
+  roleId TEXT NOT NULL, agentLabel TEXT NOT NULL, model TEXT NOT NULL, projectId INTEGER NOT NULL, project TEXT NOT NULL,
+  conversationId INTEGER NOT NULL, taskId INTEGER, seq INTEGER, assignee TEXT);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_conversation ON messages (conversationId);
 CREATE INDEX IF NOT EXISTS runs_conversation ON runs (conversationId, status);
@@ -91,6 +95,11 @@ export interface RunChanges {
 }
 
 const CHANGES = 'SELECT c.*, r.conversationId, r.taskId FROM run_changes c JOIN runs r ON r.id = c.runId'
+
+const USAGE = `SELECT r.startedAt, r.cost, r.tokens, r.cachedTokens, r.outputTokens, r.roleId, r.agentLabel, r.model,
+    p.id AS projectId, p.name AS project, c.id AS conversationId, c.title AS conversation, t.id AS taskId, t.seq, t.title AS task, t.roleId AS assignee
+  FROM runs r JOIN conversations c ON c.id = r.conversationId JOIN projects p ON p.id = c.projectId LEFT JOIN tasks t ON t.id = r.taskId
+  WHERE (r.tokens > 0 OR r.cost > 0)`
 const toChanges = (r: Row): RunChanges => ({ ...r, paths: JSON.parse(r.paths) }) as RunChanges
 
 const toProject = (r: Row): Omit<Project, 'conversations'> =>
@@ -171,7 +180,12 @@ export class Store {
   }
 
   removeProject(id: number): void {
-    this.run('DELETE FROM projects WHERE id = ?', id)
+    this.transaction(() => {
+      this.keepUsage('c.projectId', id)
+      // SQLite gives the id of a deleted row to a new one, so the costs get a negative id that no project has.
+      this.run('UPDATE deleted_usage SET projectId = -(SELECT MIN(id) FROM deleted_usage WHERE projectId = ?) WHERE projectId = ?', id, id)
+      this.run('DELETE FROM projects WHERE id = ?', id)
+    })
   }
 
   saveChecks(projectId: number, checks: string[]): void {
@@ -200,7 +214,10 @@ export class Store {
   }
 
   removeConversation(id: number): void {
-    this.run('DELETE FROM conversations WHERE id = ?', id)
+    this.transaction(() => {
+      this.keepUsage('c.id', id)
+      this.run('DELETE FROM conversations WHERE id = ?', id)
+    })
   }
 
   conversation(id: number): Conversation | undefined {
@@ -330,7 +347,9 @@ export class Store {
   }
 
   spentSince(time: Date): Spend {
-    return this.get('SELECT COALESCE(SUM(MAX(tokens - cachedTokens, 0)), 0) AS tokens, COALESCE(SUM(cost), 0) AS cost FROM runs WHERE startedAt >= ?', time.toISOString())!
+    return this.get(
+      `SELECT COALESCE(SUM(MAX(tokens - cachedTokens, 0)), 0) AS tokens, COALESCE(SUM(cost), 0) AS cost
+       FROM (SELECT startedAt, tokens, cachedTokens, cost FROM runs UNION ALL SELECT startedAt, tokens, cachedTokens, cost FROM deleted_usage) WHERE startedAt >= ?`, time.toISOString())!
   }
 
   usage(conversationId: number): UsageRow[] {
@@ -341,10 +360,28 @@ export class Store {
 
   usageRuns(): UsageRun[] {
     return this.all(
-      `SELECT r.startedAt, r.cost, r.tokens, r.cachedTokens, r.outputTokens, r.roleId, r.agentLabel, r.model,
-         p.id AS projectId, p.name AS project, c.id AS conversationId, c.title AS conversation, t.id AS taskId, t.seq, t.title AS task, t.roleId AS assignee
-       FROM runs r JOIN conversations c ON c.id = r.conversationId JOIN projects p ON p.id = c.projectId LEFT JOIN tasks t ON t.id = r.taskId
-       WHERE r.tokens > 0 OR r.cost > 0 ORDER BY r.startedAt`)
+      `${USAGE} UNION ALL
+       SELECT startedAt, cost, tokens, cachedTokens, outputTokens, roleId, agentLabel, model, projectId, project, conversationId, NULL, taskId, seq, NULL, assignee
+       FROM deleted_usage ORDER BY startedAt`)
+  }
+
+  /** Copies the cost and tokens of runs before a delete takes them away. The titles go, because the user deleted them. */
+  private keepUsage(column: 'c.id' | 'c.projectId', id: number): void {
+    // The first row of a conversation or task gives it a negative id, for the same reason as the id of a removed project.
+    const ids = new Map<string, number>()
+    let next = this.get<{ id: number }>('SELECT COALESCE(MAX(id), 0) AS id FROM deleted_usage')!.id
+    const idOf = (key: string): number => {
+      if (!ids.has(key)) ids.set(key, -next)
+      return ids.get(key)!
+    }
+    for (const r of this.all<UsageRun>(`${USAGE} AND ${column} = ?`, id)) {
+      next++
+      this.run(
+        `INSERT INTO deleted_usage (startedAt, cost, tokens, cachedTokens, outputTokens, roleId, agentLabel, model, projectId, project, conversationId, taskId, seq, assignee)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        r.startedAt, r.cost, r.tokens, r.cachedTokens, r.outputTokens, r.roleId, r.agentLabel, r.model, r.projectId, r.project,
+        idOf(`conversation ${r.conversationId}`), r.taskId === null ? null : idOf(`task ${r.taskId}`), r.seq, r.assignee)
+    }
   }
 
   endRun(id: number, status: Run['status'], error: string | null = null): void {

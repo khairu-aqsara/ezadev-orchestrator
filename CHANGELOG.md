@@ -5,7 +5,7 @@ The features of Ezadev Orchestrator, newest first. The app has no numbered relea
 ## 2026-12-28
 
 ### Added
-- **Cost and usage page:** see what all projects cost by week, month, year, or all time, split by project, provider and model, task, and team member. It also shows the tokens of each agent, and opens from the cost box in the sidebar.
+- **Cost and usage page:** see what all projects cost by week, month, year, or all time, split by project, provider and model, task, and team member. It also shows the tokens of each agent, and opens from the cost box in the sidebar. The cost stays when you delete a conversation or project.
 - **Stronger agents:** each role that does work can have a stronger agent. It takes over a task after the second rejection or failed check.
 - **Cause of a rejection:** a reviewer or tester says whether the work is wrong or the task is unclear. An unclear task goes to the orchestrator, who corrects it.
 - **Earlier decisions:** the orchestrator knows the decisions of earlier requests in the project, and asks you when a new request contradicts one.

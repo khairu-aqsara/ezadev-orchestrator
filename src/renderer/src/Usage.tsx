@@ -29,18 +29,21 @@ export function UsagePage({ projects, roles, agents, onOpen, onClose }: Props) {
   const [kind, setKind] = useState<PeriodKind>('month')
   const [back, setBack] = useState(0)
   const [projectId, setProjectId] = useState(0)
+  // A delete in the sidebar takes names away, so it loads the runs again at once.
+  const names = projects.map((p) => `${p.id}:${p.conversations.length}`).join()
   useEffect(() => {
     const load = (): void => void api.usageRuns().then(setRuns)
     load()
     const timer = setInterval(load, 15_000)
     return () => clearInterval(timer)
-  }, [])
+  }, [names])
   if (!runs) return <main className="dash" />
 
   const first = runs[0] ? new Date(runs[0].startedAt) : null
   const period = periodOf(kind, back, new Date(), first)
   const chosen = projectId ? runs.filter((r) => r.projectId === projectId) : runs
   const shown = within(chosen, period)
+  const removed = groupBy(runs.filter((r) => !projects.some((p) => p.id === r.projectId)), (r) => String(r.projectId))
   return (
     <main className="dash">
       <header className="bar drag">
@@ -60,6 +63,7 @@ export function UsagePage({ projects, roles, agents, onOpen, onClose }: Props) {
           <select aria-label="Project" value={projectId} onChange={(e) => setProjectId(Number(e.target.value))}>
             <option value={0}>All projects</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {removed.map((g) => <option key={g.key} value={g.key}>{g.runs[0].project} (removed)</option>)}
           </select>
         </div>
         {shown.length === 0 ? <p className="dash-empty">No agent reported cost or tokens in this period.</p> : (
@@ -71,7 +75,7 @@ export function UsagePage({ projects, roles, agents, onOpen, onClose }: Props) {
             </div>
             <Tokens runs={shown} roles={roles} agents={agents} />
             <Tasks key={`${kind} ${back} ${projectId} tasks`} runs={shown} roles={roles} onOpen={onOpen} />
-            <p className="muted">The cost is an estimate of the agents at API prices, and a subscription does not bill it. New tokens are what a model read for the first time and what it wrote. Runs without a report of cost or tokens are missing, and so are the runs of deleted conversations and projects.</p>
+            <p className="muted">The cost is an estimate of the agents at API prices, and a subscription does not bill it. New tokens are what a model read for the first time and what it wrote. Runs without a report of cost or tokens are missing. The cost of a deleted conversation or project stays here.</p>
           </>
         )}
       </div></div>
@@ -199,7 +203,8 @@ function Requests({ runs, onOpen }: { runs: UsageRun[]; onOpen(conversationId: n
   return (
     <Card title="Cost by conversation">
       <ul>{groups.map((g) => (
-        <CostRow key={g.key} group={g} total={sumCost(groups)} most={groups[0].cost} onClick={() => onOpen(Number(g.key))} hint="Open the conversation" name={<span className="ellipsis">{g.runs[0].conversation}</span>} />
+        <CostRow key={g.key} group={g} total={sumCost(groups)} most={groups[0].cost} onClick={g.runs[0].conversation === null ? undefined : () => onOpen(Number(g.key))} hint="Open the conversation"
+          name={<span className="ellipsis">{g.runs[0].conversation ?? 'Deleted conversation'}</span>} />
       ))}</ul>
     </Card>
   )
@@ -260,11 +265,11 @@ function Tasks({ runs, roles, onOpen }: { runs: UsageRun[]; roles: Role[]; onOpe
           const [run] = g.runs
           return (
             <li key={g.key}>
-              <button className="task-row" title="Open the conversation" onClick={() => onOpen(run.conversationId)}>
+              <button className="task-row" title={run.conversation === null ? undefined : 'Open the conversation'} disabled={run.conversation === null} onClick={() => onOpen(run.conversationId)}>
                 <RoleAvatar role={roles.find((r) => r.id === (run.assignee ?? run.roleId))} size={32} />
                 <span className="token-name">
-                  <strong className="ellipsis">{run.taskId === null ? 'Planning and coordination' : `T${run.seq} ${run.task}`}</strong>
-                  <small className="ellipsis">{run.project} · {run.conversation}</small>
+                  <strong className="ellipsis">{run.taskId === null ? 'Planning and coordination' : `T${run.seq} ${run.task ?? 'Deleted task'}`}</strong>
+                  <small className="ellipsis">{run.project} · {run.conversation ?? 'Deleted conversation'}</small>
                 </span>
                 <span className="task-bar">
                   {inStack(groupBy(g.runs, (r) => r.roleId)).filter((m) => m.cost > 0).map((m) => {

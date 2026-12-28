@@ -38,7 +38,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 32. The orchestrator knows the decisions of earlier requests in the project. When a new request contradicts one, it asks the user which one holds.
 33. Each role that does work can have a stronger agent (agent, model, and effort). It takes over a task after the second rejection or failed check. Without one, the same agent tries again.
 34. A gate that rejects a task says whether the work is wrong or the task is unclear. An unclear task goes to the orchestrator, who corrects it.
-35. A page shows the cost and usage of all projects by week, month, year, or all time: the cost by project, by provider and model, and by task, and the tokens by team member and by agent. The user can limit it to one project. It opens from the cost box in the sidebar.
+35. A page shows the cost and usage of all projects by week, month, year, or all time: the cost by project, by provider and model, and by task, and the tokens by team member and by agent. The user can limit it to one project. It opens from the cost box in the sidebar. The cost of a deleted conversation or project stays, without its titles.
 
 ## Not included
 Grok (excluded by the user), git worktrees, cloud, mobile, pull requests.

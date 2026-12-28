@@ -189,7 +189,8 @@ export interface UsageRun extends Usage {
   projectId: number
   project: string
   conversationId: number
-  conversation: string
+  /** Null when the user deleted it. The cost stays, the titles do not. */
+  conversation: string | null
   /** The orchestrator works without a task. */
   taskId: number | null
   seq: number | null

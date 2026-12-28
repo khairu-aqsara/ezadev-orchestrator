@@ -67,7 +67,7 @@ export function Sidebar({ projects, roles, selected, configured, hidden, usage, 
                   <span className="ellipsis">{p.name}</span>
                 </button>
                 <button className="icon hover-only" title="Remove project from the list" aria-label={`Remove ${p.name} from the list`}
-                  onClick={() => confirm(`Remove "${p.name}" and all its conversations from the app?\nThe files in the project folder stay as they are.`) && onRemove(() => api.removeProject(p.id))}><X size={14} /></button>
+                  onClick={() => confirm(`Remove "${p.name}" and all its conversations from the app?\nThe files in the project folder and the costs on the usage page stay.`) && onRemove(() => api.removeProject(p.id))}><X size={14} /></button>
                 <button className={`icon ${p.id === configured ? 'active' : ''}`} title="Project settings" aria-label={`Settings of ${p.name}`} onClick={() => onConfigure(p.id)}><Settings size={15} /></button>
                 <button className="icon" title="New conversation" aria-label={`New conversation in ${p.name}`} onClick={() => { expand(p.id); onNew(p.id) }}><SquarePen size={15} /></button>
               </header>
@@ -81,7 +81,7 @@ export function Sidebar({ projects, roles, selected, configured, hidden, usage, 
                     </button>
                     <span className="age">{age(c.createdAt)}</span>
                     <button className="icon hover-only" title="Delete conversation" aria-label={`Delete conversation ${c.title}`}
-                      onClick={() => confirm('Delete this conversation and its tasks?\nDocuments and code in the project folder stay as they are.') && onRemove(() => api.removeConversation(c.id))}><Trash2 size={14} /></button>
+                      onClick={() => confirm('Delete this conversation and its tasks?\nDocuments and code in the project folder and the cost on the usage page stay.') && onRemove(() => api.removeConversation(c.id))}><Trash2 size={14} /></button>
                   </div>
                 )
               })}

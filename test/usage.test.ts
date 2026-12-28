@@ -74,3 +74,35 @@ test('the store tells the task and project of each run with usage, and the orche
   ])
   store.close()
 })
+
+test('the cost stays after a delete, without the titles, and never moves to a new conversation or project', () => {
+  const store = new Store(':memory:')
+  let session = 0
+  const work = (name: string): { projectId: number; conversationId: number } => {
+    const projectId = store.addProject(name, `/${name}`).id, conversationId = store.createConversation(projectId)
+    store.updateConversation(conversationId, { title: 'Secret plan' })
+    const taskId = store.addTask({ conversationId, title: 'Secret task', description: '', roleId: 'implementor', criteria: [], gates: [], dependsOn: [], files: [] }).id
+    for (const [task, roleId] of [[null, 'orchestrator'], [taskId, 'implementor'], [taskId, 'reviewer']] as const)
+      store.addCost(store.startRun({ conversationId, taskId: task, roleId, agentLabel: 'Claude Code', model: 'Opus 5.6', purpose: 'work' }), `session ${++session}`, 1, false)
+    return { projectId, conversationId }
+  }
+  const count = (key: 'projectId' | 'conversationId' | 'taskId'): number => new Set(store.usageRuns().map((r) => r[key]).filter((id) => id !== null)).size
+  const first = work('shop')
+  store.removeConversation(first.conversationId)
+  expect(store.usageRuns()).toMatchObject([
+    { project: 'shop', projectId: first.projectId, conversation: null, taskId: null, roleId: 'orchestrator', cost: 1 },
+    { conversation: null, task: null, seq: 1, assignee: 'implementor', roleId: 'implementor' }, { task: null, roleId: 'reviewer' }
+  ])
+  expect(JSON.stringify(store.usageRuns())).not.toContain('Secret')
+  // The new rows get the ids of the deleted ones.
+  expect(work('shop')).toEqual(first)
+  expect([count('projectId'), count('conversationId'), count('taskId')]).toEqual([1, 2, 2])
+  store.removeProject(first.projectId)
+  expect(work('blog')).toEqual(first)
+  expect([count('projectId'), count('conversationId'), count('taskId')]).toEqual([2, 3, 3])
+  store.removeProject(first.projectId)
+  expect([count('projectId'), count('conversationId'), count('taskId')]).toEqual([2, 3, 3])
+  expect(store.usageRuns()).toHaveLength(9)
+  expect(store.spentSince(new Date(Date.now() - 60_000)).cost).toBe(9)
+  store.close()
+})
