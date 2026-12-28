@@ -1,0 +1,10 @@
+{
+  // The landing page, static files only. Publish with: pnpm dlx wrangler deploy
+  "name": "ezadev-orchestrator-site",
+  "compatibility_date": "2026-12-28",
+  "workers_dev": false,
+  "preview_urls": false,
+  // custom_domain makes Cloudflare create the DNS record and the certificate.
+  "routes": [{ "pattern": "orchestrator.ezadev.com", "custom_domain": true }],
+  "assets": { "directory": "./public", "not_found_handling": "404-page" }
+}

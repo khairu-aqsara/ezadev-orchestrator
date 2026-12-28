@@ -9,6 +9,7 @@ The features of Ezadev Orchestrator, newest first. The app has no numbered relea
 - **Stronger agents:** each role that does work can have a stronger agent. It takes over a task after the second rejection or failed check.
 - **Cause of a rejection:** a reviewer or tester says whether the work is wrong or the task is unclear. An unclear task goes to the orchestrator, who corrects it.
 - **Earlier decisions:** the orchestrator knows the decisions of earlier requests in the project, and asks you when a new request contradicts one.
+- **Website:** [orchestrator.ezadev.com](https://orchestrator.ezadev.com) shows what the app does, with a toy team you can try.
 
 ### Changed
 - GitHub runs only the tests on each push and pull request, without the type check and the build. They run on Linux.

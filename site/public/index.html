@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ezadev Orchestrator: conduct your coding agents</title>
+<meta name="description" content="A free, open source desktop app that runs Claude Code, OpenCode, and Command Code as one software team, with you as the only one who can say done.">
+<link rel="canonical" href="https://orchestrator.ezadev.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://orchestrator.ezadev.com/">
+<meta property="og:title" content="Conduct your coding agents.">
+<meta property="og:description" content="Claude Code, OpenCode, and Command Code, working as one software team.">
+<meta property="og:image" content="https://orchestrator.ezadev.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#040a05">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/mm-500-wide.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/mm-400-narrow.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+<script src="/main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#play">Skip to the demo</a>
+<header class="nav">
+  <div class="container nav__row">
+    <a class="nav__mark" href="/" aria-label="Ezadev Orchestrator, home">ezadev</a>
+    <button class="nav__prompt" type="button" data-open-shell aria-haspopup="dialog"><span class="nav__sign" aria-hidden="true">$</span><span>type a command</span><kbd>/</kbd></button>
+    <a class="nav__link" href="https://github.com/khairu-aqsara/ezadev-orchestrator">Source</a>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="container hero__grid">
+    <div class="hero__text">
+      <h1>Conduct your coding agents.</h1>
+      <p class="lead">Claude Code, OpenCode, and Command Code, working as one software team.</p>
+      <div class="well hero__install">
+        <pre class="commands" id="install-commands" tabindex="0" aria-label="Install commands"><code><span class="line">git clone https://github.com/khairu-aqsara/ezadev-orchestrator.git</span><span class="line">cd ezadev-orchestrator</span><span class="line">pnpm install &amp;&amp; pnpm app:install</span></code></pre>
+      </div>
+      <div class="hero__actions">
+        <button class="btn btn--primary" type="button" data-copy="install-commands">Copy the commands</button>
+        <a class="btn btn--quiet" href="#play">Try a toy team</a>
+      </div>
+    </div>
+    <div class="art" data-art>
+      <pre class="art__still" aria-hidden="true">
+              @@@@
+             @@@@@@
+              @@@@
+               ||
+     +---------++---------+
+     |         ||         |
+  @@@@@@@   @@@@@@@   @@@@@@@
+  @@@@@@@   @@@@@@@   @@@@@@@
+  @@@@@@@   @@@@@@@   @@@@@@@
+  @@@@@@@             @@@@@@@
+                      @@@@@@@</pre>
+      <canvas class="art__canvas" role="img" aria-label="The app icon as a moving picture made of text: one orchestrator above three agents"></canvas>
+      <button class="art__pause" type="button" data-pause-art hidden>Pause</button>
+    </div>
+  </div>
+</section>
+
+<section class="play" id="play" aria-labelledby="play-title">
+  <div class="container">
+    <div class="intro">
+      <h2 id="play-title">Give the team a task.</h2>
+      <p class="lead">This is a toy. No agent runs, and your words stay in this page.</p>
+    </div>
+    <div class="well session" data-session>
+      <div class="session__left">
+        <ol class="log" role="log" aria-label="Team log" data-log><li><b>orchestrator</b>What do you want to build?</li></ol>
+        <div class="session__gate" data-gate></div>
+        <form class="ask" data-ask>
+          <label class="ask__label" for="task">Your task</label>
+          <div class="ask__row"><span aria-hidden="true">$</span><input id="task" name="task" type="text" maxlength="60" autocomplete="off" spellcheck="false" placeholder="add a dark mode"><button class="btn btn--quiet" type="submit">Send</button></div>
+          <div class="ask__ideas"><button type="button" data-idea>add a dark mode</button><button type="button" data-idea>fix the login bug</button><button type="button" data-idea>rewrite it in Rust</button></div>
+        </form>
+      </div>
+      <div class="session__map">
+        <pre class="map" data-map role="img" aria-label="Diagram: the orchestrator gives tasks to the analyst, architect, database engineer, and implementor. Then the checks, the reviewer, and the tester judge them, and you sign off."></pre>
+      </div>
+      <canvas class="confetti" data-confetti aria-hidden="true"></canvas>
+    </div>
+  </div>
+</section>
+
+<section class="real" aria-labelledby="real-title">
+  <div class="container real__grid">
+    <figure class="recording">
+      <video data-demo muted loop playsinline preload="none" poster="/demo.jpg" width="900" height="704" aria-label="Recording of the live view: tasks move between the members of the team">
+        <source src="/demo.mp4" type="video/mp4">
+      </video>
+      <button class="recording__toggle" type="button" data-demo-toggle>Play</button>
+    </figure>
+    <div class="real__text">
+      <h2 id="real-title">Now the real app.</h2>
+      <p class="lead">The live view, recorded with example tasks.</p>
+      <p>Each member can use a different agent, model, and effort. Follow the work here, or as cards on a board.</p>
+    </div>
+  </div>
+</section>
+
+<section class="figures" aria-labelledby="figures-title">
+  <div class="container">
+    <h2 id="figures-title">Many hands, one signature.</h2>
+    <dl class="figures__row">
+      <div><dt># roles on the team</dt><dd class="figure" data-scramble>7</dd></div>
+      <div><dt># agent tools you can mix</dt><dd class="figure" data-scramble>3</dd></div>
+      <div><dt># tasks at once, at most</dt><dd class="figure" data-scramble>6</dd></div>
+      <div><dt># person who can say done</dt><dd class="figure" data-scramble>1</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="man" aria-labelledby="man-title">
+  <div class="container">
+    <h2 id="man-title">man orchestrator</h2>
+    <ul class="man__rows">
+      <li><h3>approve</h3><p>You get a PRD, a tech spec, and tasks. Work starts after your yes.</p><code data-frames="plan [      ]|plan [##    ]|plan [####  ]|plan [######]|plan [ yes! ]">plan [ yes! ]</code></li>
+      <li><h3>reject</h3><p>Wrong work goes back with the reasons. After a second rejection, a stronger agent can step in.</p><code data-frames="T4 &gt; review|T4 &lt; nope|T4 &gt; review|T4 &lt; nope|T4 + stronger">T4 + stronger</code></li>
+      <li><h3>failover</h3><p>One agent hits its usage limit. The backup you chose takes the task.</p><code data-frames="agent 1 ok|agent 1 ok.|agent 1 zzz|agent 2 ...|agent 2 ok">agent 2 ok</code></li>
+      <li><h3>undo</h3><p>Put the files of one task back as they were.</p><code data-frames="+++ +++ +++|+++ +++ ---|+++ --- ---|--- --- ---|as it was">as it was</code></li>
+      <li><h3>cost</h3><p>See tokens and estimated cost by week, project, model, and task.</p><code data-frames="$ .|$ ..:|$ ..:|:|$ ..:|:.|$ ..::.">$ ..::.</code></li>
+    </ul>
+  </div>
+</section>
+
+<section class="diff-section" aria-labelledby="diff-title">
+  <div class="container">
+    <h2 id="diff-title">What I left out.</h2>
+    <div class="diff well">
+      <div class="diff__files"><span>--- a/paid-platform</span><span>+++ b/ezadev-orchestrator</span></div>
+      <ol>
+        <li class="del"><del>one more AI subscription</del></li>
+        <li class="del"><del>git worktrees that eat the disk</del></li>
+        <li class="del"><del>an account on somebody’s server</del></li>
+        <li class="add"><ins>the agents you already pay for</ins></li>
+        <li class="add"><ins>one folder, where tasks take turns</ins></li>
+        <li class="add"><ins>your data, on your computer</ins></li>
+      </ol>
+    </div>
+    <p class="note"># Your agents still send prompts and code to their AI providers, as they do in the terminal.</p>
+  </div>
+</section>
+
+<section class="install" id="install" aria-labelledby="install-title">
+  <div class="container install__grid">
+    <div>
+      <h2 id="install-title">Build it yourself.</h2>
+      <p class="lead">There is no download yet. The source is all you need.</p>
+      <dl class="needs">
+        <div><dt>node</dt><dd>22.13 or later</dd></div>
+        <div><dt>pnpm</dt><dd>12.29 is tested</dd></div>
+        <div><dt>agent</dt><dd>one of the three, signed in</dd></div>
+      </dl>
+    </div>
+    <div class="well platforms" data-tabs>
+      <div class="tabs" role="tablist" aria-label="Your system">
+        <button role="tab" type="button" id="t-mac" aria-controls="p-mac" aria-selected="true">macOS</button>
+        <button role="tab" type="button" id="t-linux" aria-controls="p-linux" aria-selected="false" tabindex="-1">Linux</button>
+        <button role="tab" type="button" id="t-win" aria-controls="p-win" aria-selected="false" tabindex="-1">Windows</button>
+      </div>
+      <div role="tabpanel" id="p-mac" aria-labelledby="t-mac">
+        <pre class="commands" id="c-mac" tabindex="0" aria-label="Commands for macOS"><code><span class="line">pnpm install</span><span class="line">pnpm app:install</span></code></pre>
+        <p>Tests the app, builds it, and puts it in Applications. Tested on Apple silicon.</p>
+        <button class="btn btn--quiet" type="button" data-copy="c-mac">Copy for macOS</button>
+      </div>
+      <div role="tabpanel" id="p-linux" aria-labelledby="t-linux">
+        <pre class="commands" id="c-linux" tabindex="0" aria-label="Commands for Linux"><code><span class="line">pnpm install &amp;&amp; pnpm build</span><span class="line">pnpm exec electron-builder --linux dir</span></code></pre>
+        <p>It builds, but it is not tested. First set <code>node-pty: true</code> in <code>pnpm-workspace.yaml</code>.</p>
+        <button class="btn btn--quiet" type="button" data-copy="c-linux">Copy for Linux</button>
+      </div>
+      <div role="tabpanel" id="p-win" aria-labelledby="t-win">
+        <pre class="commands" id="c-win" tabindex="0" aria-label="Commands for Windows"><code><span class="line">pnpm build</span><span class="line">pnpm exec electron-builder --win dir</span></code></pre>
+        <p>Expect some work: parts of the code still use macOS and Unix commands. Pull requests are welcome.</p>
+        <button class="btn btn--quiet" type="button" data-copy="c-win">Copy for Windows</button>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <p class="footer__line">They play. You hold the baton.</p>
+    <nav class="footer__links" aria-label="Project">
+      <a href="https://github.com/khairu-aqsara/ezadev-orchestrator">Source on GitHub</a>
+      <a href="https://github.com/khairu-aqsara/ezadev-orchestrator/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/khairu-aqsara/ezadev-orchestrator/blob/main/docs/tech-spec.md">Tech spec</a>
+      <a href="https://github.com/khairu-aqsara/ezadev-orchestrator/blob/main/LICENSE">MIT License</a>
+    </nav>
+  </div>
+</footer>
+
+<dialog class="shell" data-shell aria-labelledby="shell-title">
+  <h2 class="visually-hidden" id="shell-title">Command prompt</h2>
+  <div class="shell__out" role="log" data-shell-out></div>
+  <form class="shell__form" data-shell-form>
+    <label for="shell-input"><span aria-hidden="true">$</span><span class="visually-hidden">Command</span></label>
+    <input id="shell-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80">
+    <button class="btn btn--quiet" type="button" data-close-shell>Close</button>
+  </form>
+</dialog>
+<p class="visually-hidden" role="status" data-status></p>
+</body>
+</html>

@@ -4,6 +4,8 @@
 
 A desktop app that runs the coding agents you already have as one software team. You talk to one orchestrator. It plans the work, gives each task to the right agent, and brings the result back for your sign-off.
 
+**Website:** [orchestrator.ezadev.com](https://orchestrator.ezadev.com), with a toy team you can give a task.
+
 ![Live view: an analyst, an architect, a database engineer, and an implementor work at the same time, while a reviewer and a tester check finished tasks](docs/demo.gif)
 
 *The live view, recorded with example tasks. Up to five tasks run at the same time here, and each member can use a different agent.*
@@ -124,6 +126,8 @@ pnpm smoke <empty folder> [claude|opencode|cmd]   # real agents, sends one short
 ```
 
 Set `EZADEV_DATA_DIR` to run with a separate database.
+
+The website is in `site/`, as plain files without a build step. The owner publishes it with `pnpm dlx wrangler deploy` in that folder.
 
 GitHub runs only `pnpm test`, on Linux, on each push to `main` and each pull request, so run `pnpm typecheck` and `pnpm build` yourself before you open one.
 
