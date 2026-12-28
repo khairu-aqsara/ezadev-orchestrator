@@ -125,7 +125,7 @@ pnpm smoke <empty folder> [claude|opencode|cmd]   # real agents, sends one short
 
 Set `EZADEV_DATA_DIR` to run with a separate database.
 
-GitHub runs only `pnpm test` on each push to `main` and each pull request, so run `pnpm typecheck` and `pnpm build` yourself before you open one.
+GitHub runs only `pnpm test`, on Linux, on each push to `main` and each pull request, so run `pnpm typecheck` and `pnpm build` yourself before you open one.
 
 The app uses Electron, React, TypeScript, and SQLite, and talks to the agents over the [Agent Client Protocol](https://agentclientprotocol.com). [docs/prd.md](docs/prd.md) lists what the app does, and [docs/tech-spec.md](docs/tech-spec.md) explains how it works and why. [CHANGELOG.md](CHANGELOG.md) lists what is new.
 

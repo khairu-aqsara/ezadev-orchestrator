@@ -15,8 +15,8 @@ concurrency:
 
 jobs:
   test:
-    # The app does not run on Linux and Windows yet. See the README.
-    runs-on: macos-latest
+    # The app is made for macOS, but GitHub had no free macOS runner for the first runs. The tests also pass on Linux.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -29,4 +29,6 @@ jobs:
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile
+      # The terminal library has no ready-made version for Linux.
+      - run: pnpm exec node-gyp rebuild -C node_modules/node-pty
       - run: pnpm test

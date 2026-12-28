@@ -11,7 +11,7 @@ The features of Ezadev Orchestrator, newest first. The app has no numbered relea
 - **Earlier decisions:** the orchestrator knows the decisions of earlier requests in the project, and asks you when a new request contradicts one.
 
 ### Changed
-- GitHub runs only the tests on each push and pull request, without the type check and the build.
+- GitHub runs only the tests on each push and pull request, without the type check and the build. They run on Linux.
 
 ## 2026-12-24
 

@@ -33,5 +33,6 @@ test('a flood of output arrives complete', async () => {
   terminals.write(1, 'seq 1 200000; echo do""ne\r')
   await vi.waitFor(() => expect(text()).toContain('done'), 15_000)
   expect(text()).toContain('\n200000\r')
-  expect(text().match(/^\d+\r$/gm)).toHaveLength(200_000)
+  // On Linux, the prompt can stand in front of the first number.
+  expect(text().match(/\d+\r$/gm)).toHaveLength(200_000)
 }, 20_000)
