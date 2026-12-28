@@ -8,6 +8,7 @@ import { Chat } from './Chat.tsx'
 import { ProjectSettings } from './ProjectSettings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { Tools, useGit } from './Tools.tsx'
+import { UsagePage } from './Usage.tsx'
 import { Mark } from './visuals.tsx'
 
 export type Panel = { type: 'task'; id: number } | { type: 'document'; kind: DocumentKind } | { type: 'changes' } | { type: 'usage' } | null
@@ -23,6 +24,8 @@ export function App() {
   const [selected, setSelected] = useState<number | null>(stored('conversation', 0) || null)
   /** The project whose settings lie over the conversation. */
   const [configured, setConfigured] = useState<number | null>(null)
+  /** The cost and usage page lies over the conversation too. */
+  const [usage, setUsage] = useState(false)
   const [sidebar, setSidebar] = useState(localStorage.getItem('sidebar') !== 'hidden')
   const [sidebarWidth, setSidebarWidth] = useState(stored('sidebarWidth', 240))
   const [tools, setTools] = useState(localStorage.getItem('tools') === 'shown')
@@ -64,10 +67,10 @@ export function App() {
     load()
     return window.bridge.on('settings', load)
   }, [])
-  const open = useCallback((id: number) => { setConfigured(null); setSelected(id) }, [])
+  const open = useCallback((id: number) => { setConfigured(null); setUsage(false); setSelected(id) }, [])
   useEffect(() => window.bridge.on('open', open), [open])
   // The app sends no notification about the conversation that the user sees.
-  useEffect(() => void api.view(configured === null ? selected : null), [configured, selected])
+  useEffect(() => void api.view(configured === null && !usage ? selected : null), [configured, selected, usage])
   useEffect(() => window.bridge.on('sidebar', () => setSidebar((s) => !s)), [])
   // Without the focus on a field, the terminal takes it when it opens.
   const toggleTools = useCallback(() => { (document.activeElement as HTMLElement | null)?.blur(); setTools((t) => !t) }, [])
@@ -143,8 +146,9 @@ export function App() {
   return (
     <div className={`app ${sidebar ? '' : 'no-sidebar'} ${showTools ? 'with-tools' : ''}`} style={{ '--side-width': `${sidebarWidth}px`, '--chat': `${chatWidth}px`, '--tools': `${toolsWidth}px` } as React.CSSProperties}>
       <Sidebar
-        projects={projects} roles={roles} selected={page ? null : selected} configured={page?.id} hidden={!sidebar}
-        onOpen={open} onNew={newConversation} onConfigure={setConfigured} onResize={resizeSidebar} onAddProject={addProject} onTeam={team}
+        projects={projects} roles={roles} selected={page || usage ? null : selected} configured={page?.id} hidden={!sidebar}
+        onOpen={open} onNew={newConversation} usage={usage} onUsage={() => { setConfigured(null); setUsage(true) }}
+        onConfigure={(id) => { setUsage(false); setConfigured(id) }} onResize={resizeSidebar} onAddProject={addProject} onTeam={team}
         onSettings={() => attempt(() => api.openSettings('appearance'))}
         onRemove={(action) => attempt(async () => {
           await action()
@@ -159,7 +163,7 @@ export function App() {
           <button className="icon" aria-label="Close" onClick={() => setError(null)}><X size={15} /></button>
         </div>
       )}
-      <div className={`stage ${snapshot && project ? (solo ? 'solo' : 'split') : ''}`} inert={!!page}>
+      <div className={`stage ${snapshot && project ? (solo ? 'solo' : 'split') : ''}`} inert={!!page || usage}>
       {snapshot && project ? (
         <>
           <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} git={git.info} onPanel={setPanel} onTeam={team} onTools={toggleTools} />
@@ -180,6 +184,7 @@ export function App() {
       )}
       </div>
       {page && <div className="stage"><ProjectSettings key={page.id} project={page} onChange={loadProjects} onClose={() => setConfigured(null)} attempt={attempt} /></div>}
+      {usage && <div className="stage"><UsagePage projects={projects} roles={roles} agents={agents} onOpen={open} onClose={() => setUsage(false)} /></div>}
       {showTools && (
         <div className="tools-pane">
           <div className="splitter" onPointerDown={resizeTools} />

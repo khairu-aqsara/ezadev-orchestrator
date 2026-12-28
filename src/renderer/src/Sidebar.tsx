@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Folder, FolderOpen, FolderPlus, Settings, Settings2, SquarePen, Trash2, UsersRound, X } from 'lucide-react'
+import { ChartColumn, ChevronRight, Folder, FolderOpen, FolderPlus, Settings, Settings2, SquarePen, Trash2, UsersRound, X } from 'lucide-react'
 import type { Project, Role, Spending } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { Mark, money, PHASES, RoleAvatar, short } from './visuals.tsx'
@@ -11,6 +11,9 @@ interface Props {
   /** The project whose settings are open. */
   configured: number | undefined
   hidden: boolean
+  /** The cost and usage page is open. */
+  usage: boolean
+  onUsage(): void
   onOpen(id: number): void
   onNew(projectId: number): void
   onConfigure(projectId: number): void
@@ -28,7 +31,7 @@ function age(iso: string): string {
   return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
 }
 
-export function Sidebar({ projects, roles, selected, configured, hidden, onOpen, onNew, onConfigure, onAddProject, onTeam, onSettings, onRemove, onResize }: Props) {
+export function Sidebar({ projects, roles, selected, configured, hidden, usage, onUsage, onOpen, onNew, onConfigure, onAddProject, onTeam, onSettings, onRemove, onResize }: Props) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const toggle = (id: number): void => setExpanded((old) => {
     const next = new Set(old)
@@ -86,7 +89,7 @@ export function Sidebar({ projects, roles, selected, configured, hidden, onOpen,
           )
         })}
       </div>
-      <SpendingBox />
+      <SpendingBox open={usage} onOpen={onUsage} />
       <div className="row side-foot">
         <button className="team-link" onClick={onTeam}>
           <UsersRound size={17} /><span>Team</span>
@@ -105,7 +108,7 @@ const resets = (time: number): string => {
 }
 
 /** What all projects cost, and how much of each plan is left. */
-function SpendingBox() {
+function SpendingBox({ open, onOpen }: { open: boolean; onOpen(): void }) {
   const [spending, setSpending] = useState<Spending | null>(null)
   useEffect(() => {
     const load = (): void => void api.spending().then(setSpending)
@@ -117,6 +120,7 @@ function SpendingBox() {
   if (!spending) return null
   return (
     <section className="spending" aria-label="Cost and usage">
+      <button className={`usage-link ${open ? 'active' : ''}`} onClick={onOpen}><ChartColumn size={14} />Cost and usage<ChevronRight size={14} /></button>
       <dl title="Estimate of the agents at API prices. A subscription does not bill it. Tokens from the cache are not counted.">
         {([['Today', spending.today], ['7 days', spending.week]] as const).map(([name, s]) => (
           <div key={name}><dt>{name}</dt><dd><strong>{money(s.cost)}</strong><span>{short(s.tokens)} tokens</span></dd></div>

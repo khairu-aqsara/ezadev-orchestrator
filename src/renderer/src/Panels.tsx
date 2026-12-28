@@ -10,7 +10,7 @@ import { Changes } from './Changes.tsx'
 import { TaskSwitch, Track } from './BoardPane.tsx'
 import { DOCUMENTS } from './Chat.tsx'
 import { Markdown } from './Markdown.tsx'
-import { BackgroundCommands, Elapsed, money, newTokens, RoleAvatar, RunAgent, short, ToolIcon } from './visuals.tsx'
+import { BackgroundCommands, Elapsed, money, newTokens, percent, RoleAvatar, RunAgent, short, ToolIcon } from './visuals.tsx'
 
 const EVENTS: Record<TaskEvent['type'], { verb: string; icon: LucideIcon }> = {
   comment: { verb: 'commented', icon: MessageSquare }, handover: { verb: 'handed over', icon: PackageCheck },
@@ -60,8 +60,6 @@ type Attempt = (action: () => Promise<unknown>) => Promise<void>
 export function ChangesPanel({ snapshot, attempt, onClose }: { snapshot: Snapshot; attempt: Attempt; onClose(): void }) {
   return <Shell icon={FileDiff} title="Changes" onClose={onClose}><div className="panel-body"><Changes snapshot={snapshot} attempt={attempt} /></div></Shell>
 }
-
-const percent = (part: number, whole: number): string => `${whole ? Math.round((part / whole) * 100) : 0}%`
 
 export function UsagePanel({ usage, roles, agents, onClose }: { usage: UsageRow[]; roles: Role[]; agents: Agent[]; onClose(): void }) {
   const sum = (pick: (u: UsageRow) => number): number => usage.reduce((n, u) => n + pick(u), 0)

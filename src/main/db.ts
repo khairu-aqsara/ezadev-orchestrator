@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
-  ActiveRun, AllowRule, Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow
+  ActiveRun, AllowRule, Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow, UsageRun
 } from '../shared/types.ts'
 
 const SCHEMA = `
@@ -337,6 +337,14 @@ export class Store {
     return this.all(
       `SELECT roleId, agentLabel, model, COUNT(*) AS runs, SUM(tokens) AS tokens, SUM(cachedTokens) AS cachedTokens, SUM(outputTokens) AS outputTokens, SUM(cost) AS cost
        FROM runs WHERE conversationId = ? AND (tokens > 0 OR cost > 0) GROUP BY roleId, agentLabel, model ORDER BY SUM(tokens - cachedTokens) DESC`, conversationId)
+  }
+
+  usageRuns(): UsageRun[] {
+    return this.all(
+      `SELECT r.startedAt, r.cost, r.tokens, r.cachedTokens, r.outputTokens, r.roleId, r.agentLabel, r.model,
+         p.id AS projectId, p.name AS project, c.id AS conversationId, c.title AS conversation, t.id AS taskId, t.seq, t.title AS task, t.roleId AS assignee
+       FROM runs r JOIN conversations c ON c.id = r.conversationId JOIN projects p ON p.id = c.projectId LEFT JOIN tasks t ON t.id = r.taskId
+       WHERE r.tokens > 0 OR r.cost > 0 ORDER BY r.startedAt`)
   }
 
   endRun(id: number, status: Run['status'], error: string | null = null): void {

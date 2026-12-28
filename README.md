@@ -40,6 +40,7 @@ The team has an orchestrator, analyst, architect, database engineer, implementor
 - **Changes:** see what each task changed, send files back with a comment, or undo a task.
 - **Project settings:** each project has its own checks, lessons for the team, and permission rules.
 - **Usage:** see the tokens and estimated cost of each request. The cost is calculated at API prices, so it is not what your subscription charges.
+- **Cost and usage page:** see what all projects cost by week, month, or year, split by project, model, task, and team member.
 - **Git and terminal:** see the branch, uncommitted files, and latest commits next to a terminal in the project folder.
 - **Your own instructions:** the app's instructions for the agents are in Markdown files that you can replace.
 

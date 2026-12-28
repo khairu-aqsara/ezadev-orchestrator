@@ -344,6 +344,7 @@ async function start(): Promise<void> {
         })
       }
     },
+    usageRuns: async () => store.usageRuns(),
     settings: async () => store.settings(),
     fonts: installedFonts,
     tools: () => agents.tools(),

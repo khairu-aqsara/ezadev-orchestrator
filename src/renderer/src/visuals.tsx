@@ -53,6 +53,7 @@ const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFracti
 export const short = (n: number): string => compact.format(n)
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 export const money = (n: number): string => (n > 0 && n < 0.01 ? '<$0.01' : dollars.format(n))
+export const percent = (part: number, whole: number): string => `${whole ? Math.round((part / whole) * 100) : 0}%`
 /** Without what the provider read from its cache, because that costs only a small part. */
 export const newTokens = (u: Usage): number => Math.max(0, u.tokens - u.cachedTokens)
 

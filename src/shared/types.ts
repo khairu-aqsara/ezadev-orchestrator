@@ -179,6 +179,25 @@ export interface UsageRow extends Usage {
   cost: number
 }
 
+/** The cost and tokens of one run, with the names of what it belongs to. */
+export interface UsageRun extends Usage {
+  startedAt: string
+  cost: number
+  roleId: string
+  agentLabel: string
+  model: string
+  projectId: number
+  project: string
+  conversationId: number
+  conversation: string
+  /** The orchestrator works without a task. */
+  taskId: number | null
+  seq: number | null
+  task: string | null
+  /** The role that owns the task. A gate also runs for it. */
+  assignee: string | null
+}
+
 /** What all projects used in a period. */
 export interface Spend {
   /** Without what came from the cache. */
@@ -420,6 +439,8 @@ export interface Api {
   writeTerminal(projectId: number, data: string): Promise<void>
   resizeTerminal(projectId: number, cols: number, rows: number): Promise<void>
   spending(): Promise<Spending>
+  /** Of all projects, oldest first. */
+  usageRuns(): Promise<UsageRun[]>
   settings(): Promise<Settings>
   tools(): Promise<Tools>
   fonts(): Promise<Fonts>
