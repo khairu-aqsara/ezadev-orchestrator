@@ -8,6 +8,7 @@ import type { Store } from './db.ts'
 import type { Instructions } from './instructions.ts'
 import { searchesCode, type ToolUse, usesCodeGraph } from './guard.ts'
 import { isRiskyCommand } from './policy.ts'
+import { onWindows } from './processes.ts'
 
 export interface Actor {
   conversationId: number
@@ -136,9 +137,10 @@ export class Board {
     return task
   }
 
-  private checkFiles(files: string[]): string[] {
+  private checkFiles(paths: string[]): string[] {
+    const files = onWindows() ? paths.map((f) => f.replaceAll('\\', '/')) : paths
     for (const f of files)
-      if (f.startsWith('/') || f.startsWith('~') || f.split('/').includes('..')) throw new BoardError(`"${f}" must be a path relative to the project folder.`)
+      if (f.startsWith('/') || (onWindows() && /^[a-z]:/i.test(f)) || f.startsWith('~') || f.split('/').includes('..')) throw new BoardError(`"${f}" must be a path relative to the project folder.`)
     return files
   }
 

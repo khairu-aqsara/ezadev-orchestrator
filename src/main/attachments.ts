@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import type { Attachment, Upload } from '../shared/types.ts'
 
 /** macOS removes these files soon, such as a screenshot dragged from its preview. */
-const isTemporary = (path: string): boolean => [tmpdir(), '/tmp'].some((folder) => realpathSync(path).startsWith(realpathSync(folder) + sep))
+const isTemporary = (path: string): boolean => [tmpdir(), '/tmp'].some((folder) => existsSync(folder) && realpathSync(path).startsWith(realpathSync(folder) + sep))
 
 /**
  * Files that the user sent in the chat, and images that an agent read. An agent gets the user's own file, not a copy.

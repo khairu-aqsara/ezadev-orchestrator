@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { basename, extname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
+import { endTree, launchable, onWindows } from './processes.ts'
 import { type Attachment, type PlanLimit, SHOWN_IMAGES, type Upload, type Usage } from '../shared/types.ts'
 
 export interface LaunchSpec {
@@ -132,7 +133,8 @@ export class AcpConnection {
   constructor(spec: LaunchSpec, cwd: string, handlers: AcpHandlers) {
     this.handlers = handlers
     // A process group of its own, so close() also stops the servers the agent started.
-    this.child = spawn(spec.command, spec.args, { cwd, env: spec.env as NodeJS.ProcessEnv, detached: true })
+    const { command, args, shell } = launchable(spec.command, spec.args)
+    this.child = spawn(command, args, { cwd, env: spec.env as NodeJS.ProcessEnv, shell, detached: !onWindows(), windowsHide: true })
     this.child.stderr.on('data', (d) => (this.stderrTail = (this.stderrTail + d).slice(-2000)))
     this.child.stdin.on('error', () => {})
     this.child.on('error', (e) => this.fail(e))
@@ -204,6 +206,7 @@ export class AcpConnection {
 
   close(): void {
     this.fail(new Error('The connection was closed.'))
+    if (onWindows()) return endTree(this.child)
     const { pid } = this.child
     if (!pid) return
     const groups = [pid, ...this.otherGroups(pid)]

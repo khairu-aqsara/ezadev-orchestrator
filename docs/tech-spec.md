@@ -59,6 +59,8 @@ renderer (React) --IPC--> main process
 | No checks for a task whose recorded changes are all Markdown files in `docs/` | They cannot break the build. Markdown in other folders can be content that a test reads |
 | The terminal is `node-pty` in the main process and `ghostty-web` in the window (`src/main/terminals.ts`, `src/renderer/src/Terminal.tsx`). The shell goes on when the window does not show it, and the window gets the last output back | A command must not stop because the user opens another conversation. The full library of Ghostty has no stable interface for other apps |
 | `ghostty-web` is fixed to the pre-release `0.4.0-next.42.gd38d376` | Version 0.4.0 sends no mouse events to programs and cuts lines off at the right edge |
+| On Windows, `taskkill` ends an agent or a check with all that it started (`src/main/processes.ts`). A `.cmd` file starts in a shell, checks run in `cmd.exe`, and the terminal is PowerShell. A process whose parent already ended keeps running | Windows has no process groups that a signal reaches, and Node.js starts a `.cmd` file only in a shell |
+| Project paths of edits and tasks always have a `/`, also on Windows | Git and the agents write them so, and a `\` would hide that two tasks share a file |
 | `postinstall` makes `spawn-helper` of `node-pty` executable | The package has it without that permission, and then no shell starts |
 | The window reads the git state every 5 seconds, and when the terminal goes quiet | Agents, the terminal, and other apps all change it |
 | Endless animations move only `transform` | Measured with 4 texts and 5 rings: an animated gradient made the window paint each frame, and a mask over a turning part cost 23% GPU |

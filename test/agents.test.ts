@@ -1,6 +1,21 @@
-import { expect, test } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test, vi } from 'vitest'
 import { toolTitle, toUsage } from '../src/main/acp.ts'
-import { modelName } from '../src/main/agents.ts'
+import { clean, findAgents, modelName } from '../src/main/agents.ts'
+
+afterEach(() => vi.unstubAllGlobals())
+
+test('on Windows, agents are found through "Path" and by the endings of programs', () => {
+  const home = mkdtempSync(join(tmpdir(), 'ezadev-')), bin = join(home, 'bin')
+  mkdirSync(bin); mkdirSync(join(home, '.claude'))
+  // npm adds a file without an ending next to the .cmd file.
+  for (const name of ['claude.exe', 'opencode', 'opencode.cmd', 'commandcode']) writeFileSync(join(bin, name), '')
+  vi.stubGlobal('process', { ...process, platform: 'win32' })
+  expect(findAgents(clean({ Path: bin }), home).map((a) => a.command)).toEqual([join(bin, 'claude.exe'), join(bin, 'opencode.cmd')])
+  rmSync(home, { recursive: true })
+})
 
 test('the model name comes from what each agent reports', () => {
   const option = (currentValue: string, options: object[]) => ({ id: 'model', name: 'Model', currentValue, options }) as Parameters<typeof modelName>[0]

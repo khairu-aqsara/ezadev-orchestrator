@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { endTree, onWindows } from './processes.ts'
 
 export interface CheckResult {
   ok: boolean
@@ -16,8 +17,9 @@ export function runCheck(command: string, cwd: string, env: NodeJS.ProcessEnv, s
     const started = Date.now()
     let output = '', timedOut = false
     // A process group of its own, so that a stop also reaches what the command started.
-    const child = spawn('/bin/sh', ['-c', command], { cwd, env: { ...env, NO_COLOR: '1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, { shell: true, cwd, env: { ...env, NO_COLOR: '1' }, detached: !onWindows(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     const kill = (): void => {
+      if (onWindows()) return endTree(child)
       try {
         process.kill(-child.pid!, 'SIGKILL')
       } catch {
@@ -33,7 +35,11 @@ export function runCheck(command: string, cwd: string, env: NodeJS.ProcessEnv, s
       stream.setEncoding('utf8').on('data', (d: string) => (output = (output + d).slice(-MAX_OUTPUT)))
     child.on('error', (e) => { settle(); reject(e) })
     // A server that the command left behind would keep the output open.
-    child.on('exit', kill)
+    child.on('exit', () => {
+      if (!onWindows()) return kill()
+      // Windows cannot find what an ended command left behind, so the app only stops listening to it.
+      setTimeout(() => { child.stdout.destroy(); child.stderr.destroy() }, 500)
+    })
     child.on('close', (code) => {
       settle()
       if (timedOut) output += `\nThe app stopped this command after ${timeoutMs / 1000} seconds.`

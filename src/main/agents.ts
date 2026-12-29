@@ -7,6 +7,7 @@ import { AcpConnection, type ConfigOption, type LaunchSpec, type SessionInfo, ty
 import type { AgentHandle, AgentRunner, OpenOptions } from './engine.ts'
 import type { BoardServer } from './mcp.ts'
 import { usesCodeGraph } from './guard.ts'
+import { launchable, onWindows } from './processes.ts'
 import { BOARD_SERVER } from './policy.ts'
 import type { Instructions } from './instructions.ts'
 import type { Agent, AgentOptions, Choice, Settings, Tools } from '../shared/types.ts'
@@ -15,6 +16,8 @@ type Env = Record<string, string | undefined>
 
 /** An app that Finder starts gets a bare PATH. The login shell knows where the agents are. */
 export function loginShellEnv(): Promise<Env> {
+  // On Windows, each app gets the full PATH.
+  if (onWindows()) return Promise.resolve(process.env)
   return new Promise((resolve) => {
     const mark = '__EZADEV_ENV__'
     execFile(process.env.SHELL ?? '/bin/zsh', ['-ilc', `printf ${mark}; /usr/bin/env -0; printf ${mark}`],
@@ -31,11 +34,16 @@ export function loginShellEnv(): Promise<Env> {
 
 /** Variables of a Claude Code session that started this app would leak into the agents. */
 export function clean(env: Env): Env {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(CLAUDECODE$|CLAUDE_|ELECTRON_|VITE_)/.test(k)))
+  return Object.fromEntries(Object.entries(env)
+    .filter(([k]) => !/^(CLAUDECODE$|CLAUDE_|ELECTRON_|VITE_)/.test(k))
+    // Windows writes it as "Path", and a copy of the environment no longer ignores the case.
+    .map(([k, v]) => [onWindows() && /^path$/i.test(k) ? 'PATH' : k, v]))
 }
 
 function which(name: string, env: Env): string | null {
-  for (const dir of (env.PATH ?? '').split(delimiter)) if (dir && existsSync(join(dir, name))) return join(dir, name)
+  // On Windows, npm also adds a file without an ending, which only a Unix shell can run.
+  const files = onWindows() ? ['.exe', '.cmd', '.bat'].map((ending) => name + ending) : [name]
+  for (const dir of (env.PATH ?? '').split(delimiter)) for (const file of files) if (dir && existsSync(join(dir, file))) return join(dir, file)
   return null
 }
 
@@ -57,8 +65,10 @@ export function findAgents(env: Env, home = homedir()): Agent[] {
   return found
 }
 
-const firstLine = (command: string, args: string[], env: Env): Promise<string | null> => new Promise((resolve) =>
-  execFile(command, args, { env: env as NodeJS.ProcessEnv, timeout: 10_000 }, (_, stdout) => resolve(stdout?.trim().split('\n')[0] || null)))
+const firstLine = (path: string, options: string[], env: Env): Promise<string | null> => new Promise((resolve) => {
+  const { command, args, shell } = launchable(path, options)
+  execFile(command, args, { env: env as NodeJS.ProcessEnv, timeout: 10_000, shell, windowsHide: true }, (_, stdout) => resolve(stdout?.trim().split('\n')[0].trim() || null))
+})
 
 /** Looks for the optional tools. Another program is also called "rtk", and only the right one can rewrite a command. */
 export async function findTools(env: Env): Promise<Tools> {

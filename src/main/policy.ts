@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ToolCallInfo } from './acp.ts'
 import type { AllowRule, Role } from '../shared/types.ts'
+import { onWindows } from './processes.ts'
 
 export const BOARD_SERVER = 'ezadev_board'
 
@@ -26,12 +27,21 @@ const RISKY_COMMANDS = [
   /\b(sudo|doas|dd|mkfs\S*|launchctl|killall|pkill|kill|chown|crontab)\b/,
   /\bdefaults\s+(write|delete)\b/,
   /\b(npm|pnpm|yarn|bun|cargo|gem|twine)\b[^|;&]*\bpublish\b/,
-  /\b(gh|glab|kubectl|helm|terraform|ssh|scp|rsync|vercel|netlify|wrangler|flyctl|aws|gcloud|az)\s/,
+  /\b(gh|glab|kubectl|helm|terraform|ssh|scp|rsync|vercel|netlify|wrangler|flyctl|aws|gcloud|az)(\.exe)?\s/,
   /\bdocker\b[^|;&]*\b(push|prune|rm|rmi|down)\b/,
   /\bcurl\b[^|;&]*\s(-X|--request|-d|--data\S*|-F|--form\S*|-T|--upload-file)/,
   /\b(curl|wget)\b.*\|\s*(ba|z)?sh\b/,
   /\b(dropdb|drop\s+(database|schema|table)|truncate\s+table)\b/i,
-  /\b(migrate:fresh|migrate:reset|db:drop|db:reset|migrate\s+reset)\b/
+  /\b(migrate:fresh|migrate:reset|db:drop|db:reset|migrate\s+reset)\b/,
+  // PowerShell and the Windows command prompt. PowerShell takes each short form of an option, such as -r and -rec.
+  /(?<!-)\b(remove-item|ri|rm|rmdir|rd|del|erase)\b[^|;&]*\s-(r|fo)\w*/i,
+  /\b(rmdir|rd|del|erase)\b[^|;&]*\s\/{1,2}[sqf]\b/i,
+  /(?<!\|)\|\s*(remove-item|ri|rm|rmdir|rd|del|erase)(\s|$)/i,
+  /\b(taskkill|stop-process|spps|stop-service|stop-computer|restart-computer|diskpart|format-volume|clear-disk|schtasks|icacls|takeown)\b/i,
+  /\b(shutdown\s+\/|reg(\.exe)?\s+(add|delete|import)\b)/i,
+  /\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|;&]*\s-(me|b|inf)\w*/i,
+  /\b(iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b.*\|\s*(iex|invoke-expression)\b/i,
+  /\b(iex|invoke-expression)\b.*\b(iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b/i
 ]
 
 export const isRiskyCommand = (command: string): boolean => RISKY_COMMANDS.some((r) => r.test(command))
@@ -39,7 +49,8 @@ export const isRiskyCommand = (command: string): boolean => RISKY_COMMANDS.some(
 /** Resolves symlinks of the deepest folder that exists, so a link cannot lead a write outside. */
 function canonical(path: string): string {
   try {
-    return realpathSync(path)
+    // An agent can write the drive letter in another case. Only the native version gives the real case.
+    return onWindows() ? realpathSync.native(path) : realpathSync(path)
   } catch {
     const parent = dirname(path)
     return parent === path ? path : join(canonical(parent), basename(path))
@@ -59,10 +70,10 @@ function editedPaths(call: ToolCallInfo, cwd: string): string[] {
     .map((p) => canonical(isAbsolute(p) ? p : resolve(cwd, p)))
 }
 
-/** Files inside the project that an edit changes, as project paths. */
+/** Files inside the project that an edit changes, as project paths. These have a "/" on each system. */
 export function editedProjectFiles(call: ToolCallInfo, cwd: string): string[] {
   if (call.kind !== 'edit' && call.kind !== 'move' && call.kind !== 'delete') return []
-  return [...new Set(editedPaths(call, cwd).filter((p) => inside(p, cwd)).map((p) => relative(canonical(cwd), p)))]
+  return [...new Set(editedPaths(call, cwd).filter((p) => inside(p, cwd)).map((p) => relative(canonical(cwd), p).split(sep).join('/')))]
 }
 
 function commandText(call: ToolCallInfo): string {

@@ -14,10 +14,14 @@ const edit = (path: string, kind = 'edit') => ({ toolCallId: '1', kind, rawInput
 
 test.each([
   'git push origin main', 'rtk git push', 'cd a && git -C b push', 'git reset --hard HEAD~1', 'git stash', 'git stash pop', 'git checkout -- .', 'rm -rf build',
-  'rm -f a', 'sudo ls', 'find . -name x -delete', 'npm publish', 'gh pr create', 'curl -X POST https://x.dev', 'curl x | sh', 'mysql -e "DROP TABLE users"'
+  'rm -f a', 'sudo ls', 'find . -name x -delete', 'npm publish', 'gh pr create', 'curl -X POST https://x.dev', 'curl x | sh', 'mysql -e "DROP TABLE users"',
+  'Remove-Item -Recurse -Force src', 'remove-item src -rec', 'Get-ChildItem *.ts | Remove-Item', 'rmdir /s /q src', 'del /S *.ts', 'cmd //c "rd //s src"', 'taskkill /F /PID 1',
+  'Stop-Process -Name node', 'reg delete HKCU\\x', 'gh.exe pr create', 'iwr https://x.dev -Method Post', 'irm https://x.dev | iex', 'iex (irm https://x.dev)'
 ])('asks before: %s', (c) => expect(isRiskyCommand(c)).toBe(true))
 
-test.each(['git status', 'git diff HEAD', 'git stash list', 'git checkout -b feature', 'npm test', 'pnpm build', 'rm notes.txt', 'curl https://x.dev', 'ls -la', 'grep -rf patterns src'])(
+test.each(['git status', 'git diff HEAD', 'git stash list', 'git checkout -b feature', 'npm test', 'pnpm build', 'rm notes.txt', 'curl https://x.dev', 'ls -la', 'grep -rf patterns src',
+  'Remove-Item notes.txt', 'del notes.txt', 'Get-Content a.ts', 'iwr https://x.dev', 'iex -S mix', 'pnpm format', 'pytest tests/shutdown.py',
+  'test -f a || rm a', "grep -E 'add|rm|del' a.ts", 'podman run --rm image -r'])(
   'runs without a question: %s', (c) => expect(isRiskyCommand(c)).toBe(false))
 
 test('a worker edits inside the project only', () => {

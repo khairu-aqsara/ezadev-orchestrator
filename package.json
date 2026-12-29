@@ -9,7 +9,7 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "postinstall": "chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper",
+    "postinstall": "node -e \"for (const cpu of ['arm64', 'x64']) require('fs').chmodSync('node_modules/node-pty/prebuilds/darwin-' + cpu + '/spawn-helper', 0o755)\"",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
@@ -52,10 +52,13 @@
       "resources/**",
       "package.json",
       "!node_modules/@anthropic-ai/claude-agent-sdk-*/**",
-      "!node_modules/node-pty/{prebuilds/win32-*,third_party,deps,src}/**"
+      "!node_modules/node-pty/{third_party,deps,src}/**"
     ],
     "mac": {
       "target": "dir",
+      "files": [
+        "!node_modules/node-pty/prebuilds/win32-*/**"
+      ],
       "category": "public.app-category.developer-tools",
       "identity": "-",
       "hardenedRuntime": false,

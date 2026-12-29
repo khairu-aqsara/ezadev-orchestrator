@@ -2,6 +2,11 @@
 
 The features of Ezadev Orchestrator, newest first. The app has no numbered releases yet, so the entries are grouped by date.
 
+## 2026-12-29
+
+### Added
+- **First support for Windows:** the app can be installed there. It finds, starts, and stops agents, runs project checks, opens a terminal, and accepts attached files. It also asks before risky PowerShell and command prompt commands. Nobody has tried it on a real Windows computer yet, and the README lists what is still missing.
+
 ## 2026-12-28
 
 ### Added

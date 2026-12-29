@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { type IPty, spawn } from 'node-pty'
 import type { TerminalOutput, TerminalStart } from '../shared/types.ts'
+import { onWindows } from './processes.ts'
 
 /** How much output a window gets back when it shows a terminal again. */
 const KEPT = 200_000
@@ -38,7 +39,8 @@ export class Terminals {
       return { output: running.kept, end: running.end }
     }
     if (!existsSync(cwd)) throw new Error(`The project folder is missing: ${cwd}`)
-    const pty = spawn(this.env.SHELL ?? '/bin/zsh', ['-l'], { name: 'xterm-256color', cwd, cols, rows, env: this.env })
+    const [shell, args] = onWindows() ? ['powershell.exe', []] : [this.env.SHELL ?? '/bin/zsh', ['-l']]
+    const pty = spawn(shell, args, { name: 'xterm-256color', cwd, cols, rows, env: this.env })
     const terminal: Terminal = { pty, kept: '', pending: '', end: 0 }
     this.open.set(projectId, terminal)
     pty.onData((data) => {
