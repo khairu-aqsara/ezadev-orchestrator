@@ -429,6 +429,8 @@ export interface Api {
   /** Returns the short hash of the commit. */
   commit(conversationId: number, paths: string[], message: string): Promise<string>
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
+  /** The orchestrator checks the comments, and rejects a task when they are right. */
+  object(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
   signOff(taskId: number): Promise<void>
   stopTask(taskId: number): Promise<void>
   resumeTask(taskId: number): Promise<void>

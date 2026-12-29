@@ -251,6 +251,17 @@ export class Board {
     if (this.store.conversation(conversationId)!.phase === 'finished') this.store.updateConversation(conversationId, { phase: 'running' })
   }
 
+  /** The user doubts a result that waits for the sign-off. The task stays there until the orchestrator has checked the objection. */
+  object(conversationId: number, comments: { taskId: number; text: string }[]): void {
+    const tasks = comments.map(({ taskId, text }) => ({ task: this.store.task(taskId)!, text }))
+    for (const { task } of tasks)
+      if (task?.conversationId !== conversationId || task.status !== 'signoff') throw new BoardError('Only a task that waits for your sign-off can get an objection.')
+    for (const { task, text } of tasks) this.store.addEvent(task.id, 'User', 'comment', `Objection:\n${text}`)
+    const objections = tasks.map(({ task, text }) => `${label(task)} ${task.title}\n${text}`).join('\n\n')
+    this.store.addMessage(conversationId, 'user', `I object to these changes:\n\n${objections}`)
+    this.store.pushInbox(conversationId, 'user', this.texts.message('user-objects', { objections }))
+  }
+
   /** Stops a task that its agent could not finish and tells the orchestrator. */
   block(task: Task, reason: string): void {
     this.store.addEvent(task.id, 'system', 'system', reason)

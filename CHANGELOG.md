@@ -5,6 +5,7 @@ The features of Ezadev Orchestrator, newest first. The app has no numbered relea
 ## 2026-12-29
 
 ### Added
+- **Object to a change:** while a task waits for your sign-off, select lines in its changes and write a comment. The orchestrator checks your objection. It rejects the task when you are right, and tells you why in the chat when you are not.
 - **First support for Windows:** the app can be installed there. It finds, starts, and stops agents, runs project checks, opens a terminal, and accepts attached files. It also asks before risky PowerShell and command prompt commands. The window has the normal title bar and menu of Windows, the shortcuts use Ctrl, and the settings list the installed fonts and show the Windows commands to install the tools. Nobody has tried it on a real Windows computer yet, and the README lists what is still missing.
 
 ## 2026-12-28

@@ -884,6 +884,14 @@ export class Engine {
     this.tick()
   }
 
+  /** Counts as a message of the user, so that the orchestrator also answers during a pause and the user hears about the answer. */
+  object(conversationId: number, comments: { taskId: number; text: string }[]): void {
+    for (const { taskId } of comments) this.requireQuiet(taskId)
+    this.board.object(conversationId, comments)
+    this.hooks.changed(conversationId)
+    this.tick()
+  }
+
   /** The backup that continues a conversation now. */
   backupIn(conversationId: number): AgentChoice | null {
     const chosen: Role = { ...this.store.role('orchestrator')!, ...this.store.conversation(conversationId)!.orchestrator }

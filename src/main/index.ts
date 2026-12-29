@@ -334,6 +334,7 @@ async function start(): Promise<void> {
       return hash
     },
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
+    object: async (id, comments) => engineRef.object(id, comments),
     signOff: async (id) => engineRef.signOff(id),
     stopTask: async (id) => engineRef.stopTask(id),
     resumeTask: async (id) => engineRef.resumeTask(id),

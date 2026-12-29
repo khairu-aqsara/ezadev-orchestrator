@@ -486,6 +486,36 @@ test('the user sends a finished task back with comments', async () => {
   expect(store.tasks(conversation)[0].rejections).toBe(0)
 })
 
+test('the orchestrator checks an objection of the user, and the task goes back only when it agrees', async () => {
+  accept = false
+  let first = '', note = ''
+  script = {
+    orchestrator: [(_, p) => void (first = p), (c) => void c('reopen_task', { task: 'T1', reason: 'a.ts:3 must be a constant' })],
+    implementor: [submit, (c, p, e) => { note = p; submit(c, p, e) }], reviewer: [approve, approve]
+  }
+  await runPlan(task())
+  const quiet = () => vi.waitFor(() => { expect(statuses()).toEqual(['signoff']); expect(store.activeRuns(conversation)).toHaveLength(0) })
+  await quiet()
+  await settle()
+  const { id } = store.tasks(conversation)[0]
+  // A pause does not hold up the answer.
+  engine.pauseWork(conversation)
+  calls = []
+  engine.object(conversation, [{ taskId: id, text: '- a.ts, line 3: why not a constant?' }])
+  await vi.waitFor(() => expect(calls).toEqual(['The orchestrator replied']))
+  expect(first).toContain('- a.ts, line 3: why not a constant?')
+  expect(first).toContain('reopen_task')
+  expect(statuses()).toEqual(['signoff'])
+  expect(store.events(id).at(-1)).toMatchObject({ actor: 'User', type: 'comment' })
+  engine.startWork(conversation)
+  engine.object(conversation, [{ taskId: id, text: '- a.ts, line 3: the spec says so' }])
+  await vi.waitFor(() => expect(note).toContain('a.ts:3 must be a constant'))
+  await quiet()
+  await settle()
+  engine.signOff(id)
+  expect(() => engine.object(conversation, [{ taskId: id, text: 'too late' }])).toThrow('waits for your sign-off')
+})
+
 test('attached files reach the orchestrator by path, and as files', async () => {
   let first = '', later = ''
   script = { orchestrator: [(_, p) => void (first = p), (_, p) => void (later = p)] }

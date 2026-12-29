@@ -320,14 +320,16 @@ pre, code { font: 12px/1.55 var(--code-font); }
 .file-name small { font-size: inherit; color: var(--muted); font-weight: 400; } .file-name svg { color: var(--muted); }
 .file.added .file-name svg:nth-child(2) { color: var(--green); } .file.deleted .file-name svg:nth-child(2) { color: var(--red); }
 .counts { font-size: 12px; } .tag.committed { --tone: var(--green); } .tag.mixed { --tone: var(--amber); }
-.file > textarea { display: block; width: calc(100% - 24px); margin: 2px 12px 12px; padding: 9px 11px; resize: vertical; border: 1px solid var(--accent); border-radius: 9px; background: var(--raised); font-family: var(--user-font); }
+.file > textarea, .note textarea { display: block; width: calc(100% - 24px); margin: 2px 12px 12px; padding: 9px 11px; resize: vertical; border: 1px solid var(--accent); border-radius: 9px; background: var(--raised); font-family: var(--user-font); }
 .file > .muted { padding: 8px 14px 12px; border-top: 1px solid var(--line); }
 .diff { padding: 4px 0; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; overflow: hidden; font: 12px/1.6 var(--code-font); }
-.line { display: grid; grid-template-columns: 40px 40px minmax(0, 1fr); }
+.line { position: relative; display: grid; grid-template-columns: 40px 40px minmax(0, 1fr); }
 .line i { padding-right: 9px; text-align: right; font-style: normal; font-size: 11px; color: var(--muted); user-select: none; opacity: .75; }
 .line code { padding: 0 12px 0 20px; position: relative; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .line.add { background: color-mix(in srgb, var(--green) 13%, transparent); } .line.remove { background: color-mix(in srgb, var(--red) 11%, transparent); }
 .line.add code::before, .line.remove code::before { position: absolute; left: 6px; content: '+'; color: var(--green); } .line.remove code::before { content: '−'; color: var(--red); }
+.line button { position: absolute; z-index: 1; right: 8px; bottom: -4px; height: 26px; padding: 0 10px; font-family: var(--ui-font); font-size: 12px; user-select: none; }
+.note { display: flow-root; padding-top: 4px; background: var(--well); user-select: none; } .note header { padding: 0 8px 0 12px; justify-content: space-between; font-family: var(--ui-font); color: var(--muted); } .note textarea { font-size: var(--small); }
 .hunk { margin: 4px 0; padding: 2px 12px 2px 100px; color: var(--muted); background: var(--well); white-space: pre-wrap; }
 .changes-bar { position: sticky; bottom: -32px; display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 10px; border-radius: 14px; background: var(--raised); box-shadow: 0 0 0 1px var(--line), var(--lift); }
 .changes-bar p { flex: 1; padding-left: 4px; } .changes-bar input { flex: 1; min-width: 0; height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--board); }

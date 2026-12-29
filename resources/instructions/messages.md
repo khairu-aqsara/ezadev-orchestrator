@@ -70,6 +70,12 @@ If your task did not cause this, call ask_orchestrator.
 The user looked at your work on {task} and asks for changes. Do them, check the result, and call submit_work again:
 {comment}
 
+## user-objects
+The user looked at work that waits for the sign-off and objects to these changes:
+{objections}
+
+Check each objection before you act: call get_changes for the task, and read the code and the acceptance criteria. When the user is right, call reopen_task and say in the reason what is wrong, where, and what is expected. When the user is wrong, leave the task as it is and explain why in the chat, with the file and line. When the objection asks for something that the criteria do not cover or contradict, ask the user before you change the task. End with a short answer to each objection.
+
 ## new-instruction
 New instruction from the orchestrator. It comes before everything that you were told earlier:
 {instruction}
