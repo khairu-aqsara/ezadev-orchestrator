@@ -7,6 +7,7 @@ import { api, errorText } from './api.ts'
 import { applySettings } from './fonts.ts'
 import { Picker } from './Picker.tsx'
 import { Team } from './Team.tsx'
+import { onWindows } from './platform.ts'
 
 const TABS: Record<SettingsTab, { name: string; icon: LucideIcon }> = {
   appearance: { name: 'Appearance', icon: Palette }, team: { name: 'Team', icon: UsersRound }, tasks: { name: 'Tasks', icon: Columns3 },
@@ -126,11 +127,11 @@ function Appearance({ settings, change }: TabProps) {
 
 const TOOLS = [
   {
-    key: 'codegraph', name: 'CodeGraph', install: 'curl -fsSL https://raw.githubusercontent.com/colbymchenry/codegraph/main/install.sh | sh',
+    key: 'codegraph', name: 'CodeGraph', install: onWindows ? 'irm https://raw.githubusercontent.com/colbymchenry/codegraph/main/install.ps1 | iex' : 'curl -fsSL https://raw.githubusercontent.com/colbymchenry/codegraph/main/install.sh | sh',
     note: 'An index of the code. When it is on, each agent must look there before it searches or reads code, and cannot hand over or review without it. The orchestrator asks you before it indexes a new project.'
   },
   {
-    key: 'rtk', name: 'RTK', install: 'brew install rtk',
+    key: 'rtk', name: 'RTK', install: onWindows ? 'winget install rtk-ai.rtk' : 'brew install rtk',
     note: 'Shortens the output of shell commands, which saves tokens. When it is on, commands of Claude Code and OpenCode run through it. Command Code gets it as an instruction only.'
   }
 ] as const
@@ -150,8 +151,8 @@ function ToolsTab({ settings, change, attempt }: TabProps & { attempt(action: ()
           <div key={key} className="setting tool-setting">
             <span>
               <strong>{name}</strong><small>{note}</small>
-              <small className={missing ? 'missing' : ''}>{!found ? 'Looking for it…' : version ? `Installed, version ${version}` : 'Not installed. Run this in a terminal, then check again:'}</small>
-              {missing && <span className="install"><code>{install}</code><button onClick={check}><RotateCw size={13} />Check again</button></span>}
+              <small className={missing ? 'missing' : ''}>{!found ? 'Looking for it…' : version ? `Installed, version ${version}` : `Not installed. ${onWindows ? 'Run this in PowerShell, then restart the app' : 'Run this in a terminal, then check again'}:`}</small>
+              {missing && <span className="install"><code>{install}</code>{/* Windows gives a new PATH only to apps that start later. */}{!onWindows && <button onClick={check}><RotateCw size={13} />Check again</button>}</span>}
             </span>
             {/* A tool that disappeared can still be switched off. */}
             <input type="checkbox" role="switch" className="switch" aria-label={`Use ${name}`} checked={settings[key]} disabled={!version && !settings[key]}
