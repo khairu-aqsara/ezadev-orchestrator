@@ -1,0 +1,2 @@
+# The tests compare the instruction files with their text, so Windows must not change the line endings.
+* text=auto eol=lf

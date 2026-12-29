@@ -16,7 +16,11 @@ concurrency:
 jobs:
   test:
     # The app is made for macOS, but GitHub had no free macOS runner for the first runs. The tests also pass on Linux.
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -30,5 +34,9 @@ jobs:
           install: false
       - run: pnpm install --frozen-lockfile
       # The terminal library has no ready-made version for Linux.
-      - run: pnpm exec node-gyp rebuild -C node_modules/node-pty
+      - if: runner.os == 'Linux'
+        run: pnpm exec node-gyp rebuild -C node_modules/node-pty
+      # Git for Windows changes line endings, and the tests compare files byte by byte.
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - run: pnpm test

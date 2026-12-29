@@ -901,7 +901,7 @@ test('a command in the background stays visible after the turn, and stopping it 
   await vi.waitFor(() => expect(next).toMatch(/stopped before their end:\ncount all[^]*and now\?/))
 })
 
-const sleeper = () => spawn('sleep', ['30'])
+const sleeper = () => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'])
 const working = () => store.activeRuns(conversation).find((r) => r.taskId !== null)!
 const member = () => engine.commandsOf(store.tasks(conversation)[0].id)
 

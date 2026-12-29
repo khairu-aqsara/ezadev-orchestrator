@@ -7,7 +7,7 @@ import { decide, isAllowed, isRiskyCommand, ruleFor } from '../src/main/policy.t
 const base = mkdtempSync(join(homedir(), '.ezadev-policy-test-'))
 const project = join(base, 'project')
 mkdirSync(project)
-symlinkSync(base, join(project, 'link'))
+symlinkSync(base, join(project, 'link'), 'junction') // Windows needs no special right for this kind.
 afterAll(() => rmSync(base, { recursive: true }))
 
 const edit = (path: string, kind = 'edit') => ({ toolCallId: '1', kind, rawInput: { file_path: path } })
