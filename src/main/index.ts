@@ -20,6 +20,8 @@ import { Terminals } from './terminals.ts'
 // Lets a test run use its own data folder.
 if (process.env.EZADEV_DATA_DIR) app.setPath('userData', process.env.EZADEV_DATA_DIR)
 
+const onMac = process.platform === 'darwin'
+
 let window: BrowserWindow | null = null
 let settingsWindow: BrowserWindow | null = null
 let engine: Engine | null = null
@@ -27,9 +29,11 @@ let engine: Engine | null = null
 function openWindow(size: Electron.BrowserWindowConstructorOptions, hash = ''): BrowserWindow {
   const window = new BrowserWindow({
     ...size,
-    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
-    // The sidebar is translucent, so the desktop shows through it.
-    vibrancy: 'sidebar', backgroundColor: '#00000000',
+    ...(onMac ? {
+      titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
+      // The sidebar is translucent, so the desktop shows through it.
+      vibrancy: 'sidebar', backgroundColor: '#00000000'
+    } : { backgroundColor: nativeTheme.shouldUseDarkColors ? '#11181a' : '#e4eaeb' }),
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true }
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -57,6 +61,8 @@ function openSettings(tab: SettingsTab): void {
     return
   }
   settingsWindow = openWindow({ width: 1040, height: 740, minWidth: 700, minHeight: 480, title: 'Settings' }, tab)
+  // On Windows and Linux, each window shows the menu, and here it has no use.
+  if (!onMac) settingsWindow.removeMenu()
   settingsWindow.on('closed', () => (settingsWindow = null))
 }
 
@@ -82,19 +88,24 @@ function notify(conversationId: number, conversation: string, { title, body }: A
 }
 
 function setMenu(): void {
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  const settings: Electron.MenuItemConstructorOptions = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => openSettings('appearance') }
+  const first: Electron.MenuItemConstructorOptions[] = onMac ? [
     { role: 'appMenu', submenu: [
       { role: 'about' }, { type: 'separator' },
-      { label: 'Settings…', accelerator: 'Cmd+,', click: () => openSettings('appearance') }, { type: 'separator' },
+      settings, { type: 'separator' },
       { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }
     ] },
-    { role: 'fileMenu' }, { role: 'editMenu' },
+    { role: 'fileMenu' }
+  ] : [{ label: 'File', submenu: [settings, { type: 'separator' }, { role: 'quit' }] }]
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...first, { role: 'editMenu' },
     { label: 'View', submenu: [
-      { label: 'Show or Hide Sidebar', accelerator: 'Cmd+B', click: () => window?.webContents.send('sidebar') },
-      { label: 'Show or Hide Git and Terminal', accelerator: 'Cmd+J', click: () => window?.webContents.send('tools') }, { type: 'separator' },
+      { label: 'Show or Hide Sidebar', accelerator: 'CmdOrCtrl+B', click: () => window?.webContents.send('sidebar') },
+      { label: 'Show or Hide Git and Terminal', accelerator: 'CmdOrCtrl+J', click: () => window?.webContents.send('tools') }, { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }
     ] },
-    { role: 'windowMenu' }
+    // On Windows and Linux, it closes the window with Ctrl+W, which deletes a word in a terminal.
+    ...(onMac ? [{ role: 'windowMenu' } as const] : [])
   ]))
 }
 

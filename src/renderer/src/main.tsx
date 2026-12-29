@@ -3,9 +3,11 @@ import type { SettingsTab } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { App } from './App.tsx'
 import { applySettings } from './fonts.ts'
+import { onMac } from './platform.ts'
 import { SettingsWindow } from './Settings.tsx'
 import './styles.css'
 
+document.documentElement.classList.toggle('mac', onMac)
 const loadSettings = async (): Promise<void> => applySettings(await api.settings())
 window.bridge.on('settings', () => void loadSettings())
 await loadSettings()

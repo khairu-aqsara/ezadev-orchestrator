@@ -10,6 +10,7 @@ import { Sidebar } from './Sidebar.tsx'
 import { Tools, useGit } from './Tools.tsx'
 import { UsagePage } from './Usage.tsx'
 import { Mark } from './visuals.tsx'
+import { shortcut } from './platform.ts'
 
 export type Panel = { type: 'task'; id: number } | { type: 'document'; kind: DocumentKind } | { type: 'changes' } | { type: 'usage' } | null
 
@@ -192,10 +193,10 @@ export function App() {
         </div>
       )}
       {/* Last, because a window drag area that comes later would cover it. */}
-      <button className="icon sidebar-toggle" aria-label={sidebar ? 'Hide sidebar' : 'Show sidebar'} title={`${sidebar ? 'Hide' : 'Show'} sidebar (⌘B)`}
+      <button className="icon sidebar-toggle" aria-label={sidebar ? 'Hide sidebar' : 'Show sidebar'} title={`${sidebar ? 'Hide' : 'Show'} sidebar (${shortcut('B')})`}
         aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}><PanelLeft size={17} /></button>
       {shownProject && (
-        <button className="icon tools-toggle" aria-label={tools ? 'Hide git and terminal' : 'Show git and terminal'} title={`${tools ? 'Hide' : 'Show'} git and terminal (⌘J)`}
+        <button className="icon tools-toggle" aria-label={tools ? 'Hide git and terminal' : 'Show git and terminal'} title={`${tools ? 'Hide' : 'Show'} git and terminal (${shortcut('J')})`}
           aria-expanded={tools} onClick={toggleTools}><PanelRight size={17} /></button>
       )}
     </div>

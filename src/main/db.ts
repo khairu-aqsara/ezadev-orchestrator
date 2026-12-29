@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
   ActiveRun, AllowRule, Attachment, Conversation, ConversationSummary, Message, Phase, Project, Role, Run, RunItem, Settings, Spend, Task, TaskEvent, Usage, UsageRow, UsageRun
 } from '../shared/types.ts'
+import { onWindows } from './processes.ts'
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects (
@@ -72,7 +73,7 @@ const ADDED_COLUMNS = {
   inbox: { attachments: "TEXT NOT NULL DEFAULT '[]'" }
 }
 const DEFAULT_SETTINGS: Settings = {
-  theme: 'system', uiFont: 'system-ui', codeFont: 'Menlo', userFont: 'system-ui', agentFont: 'Charter', chatSize: 14, parallel: 3, notesFolder: null, codegraph: false, rtk: false
+  theme: 'system', uiFont: 'system-ui', codeFont: onWindows() ? 'Consolas' : 'Menlo', userFont: 'system-ui', agentFont: onWindows() ? 'Georgia' : 'Charter', chatSize: 14, parallel: 3, notesFolder: null, codegraph: false, rtk: false
 }
 
 /** News that the orchestrator has not read yet. */

@@ -11,6 +11,7 @@ import type { Panel } from './App.tsx'
 import { Markdown } from './Markdown.tsx'
 import { branchName } from './Tools.tsx'
 import { AgentMark, BackgroundCommands, Elapsed, lastLine, PHASES, RoleAvatar } from './visuals.tsx'
+import { shortcut } from './platform.ts'
 
 export const DOCUMENTS: Record<DocumentKind, { name: string; icon: LucideIcon }> = {
   prd: { name: 'PRD', icon: FileText }, tech_spec: { name: 'Tech spec', icon: DraftingCompass }, decisions: { name: 'Decisions', icon: Scale }
@@ -161,7 +162,7 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onP
               <AgentMark agent={backup ?? agent} /><span className="ellipsis">{backup ? `${backup.label} · backup` : <>{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</>}</span><ChevronDown size={13} />
             </button>
             {git && (
-              <button type="button" className="agent-chip branch-chip" title={`Branch ${branchName(git)}${git.files.length ? `, ${git.files.length} uncommitted` : ''}. Show or hide git and terminal (⌘J)`} onClick={onTools}>
+              <button type="button" className="agent-chip branch-chip" title={`Branch ${branchName(git)}${git.files.length ? `, ${git.files.length} uncommitted` : ''}. Show or hide git and terminal (${shortcut('J')})`} onClick={onTools}>
                 <GitBranch size={13} /><span className="ellipsis">{branchName(git)}</span>{git.files.length > 0 && <i aria-label="Uncommitted files" />}
               </button>
             )}

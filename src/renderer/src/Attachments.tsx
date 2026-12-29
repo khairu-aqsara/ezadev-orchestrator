@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { FileText, X } from 'lucide-react'
 import { type Message, SHOWN_IMAGES, type Upload } from '../../shared/types.ts'
 import { api } from './api.ts'
+import { onMac } from './platform.ts'
 
 /** Models refuse larger images, or make them smaller themselves. */
 const MAX_SIDE = 2000
@@ -80,7 +81,7 @@ export function Uploads({ files, onRemove }: { files: Upload[]; onRemove(file: U
   )
 }
 
-/** Files of a message. A click enlarges an image, opens a PDF, and shows any other file in Finder. */
+/** Files of a message. A click enlarges an image, opens a PDF, and shows any other file in its folder. */
 export function Sent({ message, attempt }: { message: Message; attempt(action: () => Promise<unknown>): Promise<void> }) {
   if (!message.attachments.length) return null
   return (
@@ -88,7 +89,7 @@ export function Sent({ message, attempt }: { message: Message; attempt(action: (
       {message.attachments.map((a, i) => (isImage(a.mime)
         ? <Picture key={a.path} name={a.name} mime={a.mime} read={() => api.readAttachment(message.id, i)} />
         : (
-          <button key={a.path} className="file" title={a.mime === 'application/pdf' ? `Open ${a.name}` : `Show ${a.name} in Finder`} onClick={() => attempt(() => api.openAttachment(message.id, i))}>
+          <button key={a.path} className="file" title={a.mime === 'application/pdf' ? `Open ${a.name}` : `Show ${a.name} in ${onMac ? 'Finder' : 'its folder'}`} onClick={() => attempt(() => api.openAttachment(message.id, i))}>
             <FileText size={16} /><span className="ellipsis">{a.name}</span>
           </button>
         )))}

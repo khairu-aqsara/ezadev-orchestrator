@@ -3,6 +3,7 @@ import { ChartColumn, ChevronRight, Folder, FolderOpen, FolderPlus, Settings, Se
 import type { Project, Role, Spending } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { Mark, money, PHASES, RoleAvatar, short } from './visuals.tsx'
+import { shortcut } from './platform.ts'
 
 interface Props {
   projects: Project[]
@@ -95,7 +96,7 @@ export function Sidebar({ projects, roles, selected, configured, hidden, usage, 
           <UsersRound size={17} /><span>Team</span>
           <span className="stack">{roles.slice(0, 4).map((r) => <RoleAvatar key={r.id} role={r} size={22} />)}</span>
         </button>
-        <button className="icon" title="Settings (⌘,)" aria-label="Settings" onClick={onSettings}><Settings2 size={17} /></button>
+        <button className="icon" title={`Settings (${shortcut(',')})`} aria-label="Settings" onClick={onSettings}><Settings2 size={17} /></button>
       </div>
       <div className="splitter" onPointerDown={onResize} />
     </nav>

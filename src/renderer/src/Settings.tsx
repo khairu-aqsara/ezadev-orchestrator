@@ -106,7 +106,7 @@ function Appearance({ settings, change }: TabProps) {
       </section>
       <section className="group">
         <div className="setting">
-          <span><strong>Theme</strong><small>System follows the appearance of macOS</small></span>
+          <span><strong>Theme</strong><small>System follows the appearance of your computer</small></span>
           <Segments name="Theme" options={THEMES} value={settings.theme} onPick={(theme) => change({ theme })} />
         </div>
         {FONTS.map(({ key, name, note }) => (

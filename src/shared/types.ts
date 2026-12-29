@@ -267,7 +267,7 @@ export interface Document {
 export type DocumentKind = 'prd' | 'tech_spec' | 'decisions'
 
 export interface Settings {
-  /** "system" follows the appearance of macOS. */
+  /** "system" follows the appearance of the computer. */
   theme: 'system' | 'light' | 'dark'
   uiFont: string
   codeFont: string

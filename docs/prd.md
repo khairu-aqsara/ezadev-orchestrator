@@ -12,7 +12,7 @@ One desktop app in which the user talks to a single orchestrator. The orchestrat
 6. The user follows each member live, sees which agent and model do each run, and cannot chat with members. Images that an agent reads are shown, and a click enlarges them.
 7. Each agent keeps its own default system prompt and CLAUDE.md or AGENTS.md.
 8. Tasks that change different files run at the same time. The user sets the highest number.
-9. The user hides the sidebar or drags its edge to change its width, and sets the team, the theme (light, dark, or that of macOS), the fonts, and the chat text size in a settings window. The window also shows the version, the author, and a short description of the app.
+9. The user hides the sidebar or drags its edge to change its width, and sets the team, the theme (light, dark, or that of the system), the fonts, and the chat text size in a settings window. The window also shows the version, the author, and a short description of the app.
 10. The user sees the changes of each task and of the request, sends files back with a comment, and commits chosen files. The app never pushes.
 11. The app notifies the user when an agent needs permission, a plan is ready, a task is blocked, or the work is finished.
 12. In the chat, the user attaches files of any type up to 20 MB, also with drag and drop, and chooses the agent, model, and effort of the orchestrator for one conversation.
