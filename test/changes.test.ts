@@ -60,7 +60,7 @@ test('a run shows its own changes and leaves the repository of the user alone', 
 })
 
 test('a very large file is not copied, and the other changes still show', async () => {
-  const large = 'dump [1]*.json', size = 60 * 1024 * 1024
+  const large = process.platform === 'win32' ? 'dump [1].json' : 'dump [1]*.json', size = 60 * 1024 * 1024
   write(large, ''); truncateSync(join(dir, large), size); write('log.txt', 'a\n'); write('dump 1.json', 'a\n')
   const run = await begin(null)
   write('dump 1.json', 'b\n'); write('new.txt', 'x\n'); truncateSync(join(dir, 'log.txt'), size)

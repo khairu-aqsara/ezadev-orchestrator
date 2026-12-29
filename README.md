@@ -97,7 +97,7 @@ pnpm exec electron-builder --linux dir   # or: --win dir
 I use a Mac, so that is the only place where I have tested it. Both builds finish, but nobody has run them yet, and some parts still expect macOS:
 
 - **Linux:** the terminal library (`node-pty`) has no ready-made Linux version, and this repository switches off compiling it. Set `node-pty: true` in `pnpm-workspace.yaml` before `pnpm install`. The font list in the settings stays empty.
-- **Windows:** the code finds, starts, and stops agents, runs the project checks in the Windows command prompt, and opens PowerShell as the terminal. I tested this only with simulated Windows paths and commands. The font list in the settings stays empty, the menu shortcuts do not work, and the window still has the layout for macOS. A server that a check leaves behind keeps running. After you install an agent, restart the app so that it finds it.
+- **Windows:** the code finds, starts, and stops agents, runs the project checks in the Windows command prompt, and opens PowerShell as the terminal. The tests of these parts pass on Windows on GitHub, but nobody has used the app itself there. The font list in the settings stays empty, the menu shortcuts do not work, and the window still has the layout for macOS. A server that a check leaves behind keeps running. After you install an agent, restart the app so that it finds it.
 
 If you get it running on your system, a pull request is very welcome.
 

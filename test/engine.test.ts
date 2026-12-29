@@ -354,7 +354,7 @@ test('documents go into the project folder', () => {
   board.call(actor, 'record_decision', { decision: 'A.', reason: 'x.' })
   board.call(actor, 'record_decision', { decision: 'B.', reason: 'y.' })
   const docs = board.documents(conversation)
-  expect(docs[0].path).toMatch(/docs\/orchestrator\/\d{4}-\d\d-\d\d-1-toko-online\/prd\.md$/)
+  expect(docs[0].path).toMatch(/docs[\\/]orchestrator[\\/]\d{4}-\d\d-\d\d-1-toko-online[\\/]prd\.md$/)
   expect(readFileSync(docs[1].path, 'utf8')).toBe('- A. Reason: x.\n- B. Reason: y.\n')
 })
 
