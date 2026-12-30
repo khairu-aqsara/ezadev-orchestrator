@@ -3,11 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Board } from '../src/main/board.ts'
 import { Changes, changesText } from '../src/main/changes.ts'
 import { Store } from '../src/main/db.ts'
 import { BoardServer } from '../src/main/mcp.ts'
+
+// Each test starts git dozens of times, and a slow Windows computer on GitHub needs more than the usual 5 seconds for that.
+vi.setConfig({ testTimeout: 30_000 })
 
 let root: string, dir: string, store: Store, changes: Changes, conversation: number
 const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
