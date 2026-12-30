@@ -132,7 +132,7 @@ const TOOLS = [
   },
   {
     key: 'rtk', name: 'RTK', install: onWindows ? 'winget install rtk-ai.rtk' : 'brew install rtk',
-    note: 'Shortens the output of shell commands, which saves tokens. When it is on, commands of Claude Code and OpenCode run through it. Command Code gets it as an instruction only.'
+    note: 'Shortens the output of shell commands, which saves tokens. When it is on, commands of Claude Code and OpenCode run through it. Command Code and Codex get it as an instruction only.'
   }
 ] as const
 
@@ -199,7 +199,7 @@ function About() {
       </section>
       <section className="group">
         <div className="setting"><span><strong>Author</strong></span><span>{author}</span></div>
-        <div className="setting"><span><strong>Works with</strong></span><span>Claude Code, OpenCode, Command Code</span></div>
+        <div className="setting"><span><strong>Works with</strong></span><span>Claude Code, OpenCode, Command Code, Codex</span></div>
       </section>
     </>
   )

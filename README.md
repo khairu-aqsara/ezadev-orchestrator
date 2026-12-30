@@ -19,7 +19,7 @@ A desktop app that runs the coding agents you already have as one software team.
 
 ## Bring your own agents
 
-**The app does not install any AI agent or tool, and it does not sell you one.** It looks for the agents that are already on your computer and uses them as they are: your sign-in, your models, your `CLAUDE.md` or `AGENTS.md`, and your MCP servers. It works with Claude Code, OpenCode, and Command Code. One of them is enough, and you can mix all three.
+**The app does not install any AI agent or tool, and it does not sell you one.** It looks for the agents that are already on your computer and uses them as they are: your sign-in, your models, your `CLAUDE.md` or `AGENTS.md`, and your MCP servers. It works with Claude Code, OpenCode, Command Code, and Codex. One of them is enough, and you can mix them all.
 
 The same goes for the optional tools below. If one is missing, the app shows you the command to install it, and running it is up to you.
 
@@ -52,7 +52,7 @@ The team has an orchestrator, analyst, architect, database engineer, implementor
 All three are optional and off until you set them up.
 
 - **[CodeGraph](https://github.com/colbymchenry/codegraph):** an index of your code. When it is on, agents must look there before they search or open files, so they spend fewer tokens wandering around. The orchestrator asks you before it indexes a project.
-- **[RTK](https://github.com/rtk-ai/rtk):** shortens the output of shell commands before the agent reads it, which saves tokens. Command Code gets it as an instruction only.
+- **[RTK](https://github.com/rtk-ai/rtk):** shortens the output of shell commands before the agent reads it, which saves tokens. Command Code and Codex get it as an instruction only.
 - **LLM wiki:** a folder of Markdown notes that your agents read and write, so they remember what happened last week. Describe your wiki or journal in your own `CLAUDE.md` or `AGENTS.md`, then choose its folder in **Settings → Tasks → Notes folder**. The orchestrator can then write there for the whole team.
 
 ## What you will not find here
@@ -73,6 +73,7 @@ There is no download yet, so you build the app from the source. You need:
 | [Claude Code](https://code.claude.com/docs) | `claude` |
 | [OpenCode](https://opencode.ai) 2 | `opencode` |
 | [Command Code](https://commandcode.ai) | `commandcode` |
+| [Codex](https://github.com/openai/codex) 0.166 or later | `codex` |
 
 On macOS, run this in the folder of the repository:
 
@@ -83,7 +84,9 @@ pnpm app:install   # tests and builds the app, then puts it in /Applications
 
 To update, get the latest source and run both commands again.
 
-Claude Code needs `node` in the PATH of your login shell.
+Claude Code and Codex need `node` in the PATH of your login shell.
+
+Codex support is new. I tested it with the real Codex 0.180 and a scripted model, and not yet with a real OpenAI account. Codex reports no cost, so the app shows only its tokens.
 
 ### Linux and Windows
 
@@ -123,7 +126,7 @@ pnpm dev         # run the app in development
 pnpm test        # all tests, with a scripted agent instead of real ones
 pnpm typecheck
 pnpm dist        # build the app into dist/ without installing it
-pnpm smoke <empty folder> [claude|opencode|cmd]   # real agents, sends one short prompt each
+pnpm smoke <empty folder> [claude|opencode|cmd|codex]   # real agents, sends one short prompt each
 ```
 
 Set `EZADEV_DATA_DIR` to run with a separate database.

@@ -53,6 +53,9 @@ Stop each one that does not end by itself, such as a server.
 ## no-call
 The board has not received a call from you, so {task} is still open. If an action was denied, continue without it. Finish the work, then call {call} on the ezadev_board server. If you cannot continue, call ask_orchestrator.
 
+## refused
+The app did not allow your last action, so do not try it again in another way. Continue without it. If you cannot finish without it, say so.
+
 ## rejected
 {who} rejected your work on {task}. Fix these points, check the result, and call submit_work again:
 {reasons}

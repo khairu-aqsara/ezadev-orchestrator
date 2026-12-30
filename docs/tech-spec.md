@@ -15,7 +15,7 @@ renderer (React) --IPC--> main process
 ## Decisions
 | Decision | Reason |
 |---|---|
-| ACP for all agents. Claude Code uses the adapter `@agentclientprotocol/claude-agent-acp` with the installed `claude` | One protocol for all |
+| ACP for all agents. Claude Code uses the adapter `@agentclientprotocol/claude-agent-acp` with the installed `claude`, and Codex uses `@agentclientprotocol/codex-acp` with the installed `codex` | One protocol for all. An override in `pnpm-workspace.yaml` leaves out the copy of Codex that its adapter brings, because it has 378 MB |
 | Only a real MCP call changes the board | In tests, a model claimed a tool call that it never made |
 | After a turn without a call, the app reminds the agent twice, then blocks the task | A silent agent must not look like a finished one |
 | The app returns a rejected task to the assignee and the orchestrator is not woken | It saves one model run per rejection |
@@ -69,17 +69,21 @@ renderer (React) --IPC--> main process
 | Endless animations move only `transform` | Measured with 4 texts and 5 rings: an animated gradient made the window paint each frame, and a mask over a turning part cost 23% GPU |
 | The live view compares each snapshot with the one before and turns the difference into moves (`src/renderer/src/story.ts`). Moves of one task play in order, and moves of different tasks play together. While the window is hidden, and when it is far behind, it goes to the present state | The board stays the only source of the state. The engine needs no code for the animation |
 | The dots and tasks of the live view move with keyframes of `transform`, calculated from the wires | Measured with three members at work, in turns with the board: about 3 points more GPU use |
-| With CodeGraph on, a hook (Claude Code) or a plugin (OpenCode, `resources/opencode-plugin`, for OpenCode 2) asks the app before each tool call, and the app refuses a code search until the agent used CodeGraph (`src/main/guard.ts`). The board refuses `create_tasks`, a handover, and a review without it | In 640 tool calls no agent used CodeGraph because of CLAUDE.md alone. Command Code reads hooks only from its settings files, so there only the board can refuse |
-| RTK rewrites commands through its own Claude hook, or through the plugin for OpenCode. Command Code gets an instruction | The app does not change the settings files of an agent |
+| With CodeGraph on, a hook (Claude Code) or a plugin (OpenCode, `resources/opencode-plugin`, for OpenCode 2) asks the app before each tool call, and the app refuses a code search until the agent used CodeGraph (`src/main/guard.ts`). The board refuses `create_tasks`, a handover, and a review without it | In 640 tool calls no agent used CodeGraph because of CLAUDE.md alone. Command Code reads hooks only from its settings files, so there only the board can refuse. The same holds for Codex, for which the app sets no hook |
+| RTK rewrites commands through its own Claude hook, or through the plugin for OpenCode. Command Code and Codex get an instruction | The app does not change the settings files of an agent |
 | `get_changes` gives an agent the recorded diff of a task | The file list in a handover is only a claim |
 | A snapshot before and after each run, as git trees in a store of the app (`src/main/changes.ts`) | The project can hold older edits and several tasks run at once, so `git diff` cannot tell who changed what |
-| Role text is appended to Claude's prompt. Other agents get it in the first message | The default system prompt stays in force |
+| Role text is appended to the prompt of Claude Code and Codex. Other agents get it in the first message | The default system prompt stays in force |
 | PNG, JPEG, GIF, and WebP images go to the agent inside the message, other files as links, and every attachment also as a path in the text | Command Code ignores a PDF inside the message. OpenCode guessed the content when it only had the path. Members get the path in a task |
 | An agent gets the path of the user's own file, not a copy. The app copies only a file without a lasting place, such as a pasted screenshot, and keeps a smaller JPEG of a large image for the model | The user chose this. The agent sees the current file, and cannot read it after the user moves it |
 | A click on an image enlarges it in the app, and a click on a PDF opens it. Any other file is shown in Finder | macOS runs a script that it opens |
 | An image that an agent reads is shown under the step of a member, and in the chat for the orchestrator. The rule for paths and copies is the one of attachments | Claude Code and OpenCode send the image, Command Code sends only its path, and a browser tool has no path |
 | A resumed session gets its model set again, also for the default | All three agents keep the last model of a session |
 | Claude and Command Code run in mode `default`. OpenCode gets `ask` for edits and commands | A profile in mode `auto` pushed to a remote without a question |
+| Codex runs in its mode `external-sandbox`, and does not start without it | Measured with Codex 0.180: only this mode asks before each command and edit. In `workspace-write` it edited the project and ran `git push` with no question, which passes the file reservations and the gates. The mode is meant for a program that has a sandbox of its own. This app has none, so Codex is as free here as the other agents |
+| `src/main/codex.ts` rewrites the tool calls of Codex before the rules see them | Codex wraps commands in `/bin/zsh -lc '...'`, asks about an MCP tool without its name, and calls a delete an edit |
+| After a refusal, the app tells Codex to go on without that action (`refused` in `messages.md`), up to 10 times in a turn | Codex ends its turn when a command or an edit is refused. The orchestrator would stop without a word |
+| Subagents of Codex are off (`agents.enabled` in `CODEX_CONFIG`) | The team does that work, as for the other agents |
 
 ## Status rules
 ```

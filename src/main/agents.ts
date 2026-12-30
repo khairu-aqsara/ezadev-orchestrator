@@ -3,14 +3,15 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { AcpConnection, type ConfigOption, type LaunchSpec, type SessionInfo, type SessionParams, toolTitle, type ToolCallInfo } from './acp.ts'
+import { AcpConnection, type ConfigOption, type LaunchSpec, type SessionInfo, type SessionParams, type SessionUpdate, toolTitle, type ToolCallInfo } from './acp.ts'
+import { CODEX_MODE, CodexCalls } from './codex.ts'
 import type { AgentHandle, AgentRunner, OpenOptions } from './engine.ts'
 import type { BoardServer } from './mcp.ts'
 import { usesCodeGraph } from './guard.ts'
 import { launchable, onWindows } from './processes.ts'
 import { BOARD_SERVER } from './policy.ts'
 import type { Instructions } from './instructions.ts'
-import type { Agent, AgentOptions, Choice, Settings, Tools } from '../shared/types.ts'
+import type { Agent, AgentOptions, Choice, Settings, Tools, Usage } from '../shared/types.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -62,6 +63,8 @@ export function findAgents(env: Env, home = homedir()): Agent[] {
   // "cmd" alone is a common name, so look for the full one.
   const cmd = which('commandcode', env)
   if (cmd) found.push({ id: 'cmd', kind: 'cmd', label: 'Command Code', command: cmd })
+  const codex = which('codex', env)
+  if (codex) found.push({ id: 'codex', kind: 'codex', label: 'Codex', command: codex })
   return found
 }
 
@@ -98,11 +101,17 @@ export function modelName(option: ConfigOption | undefined): string {
   return (current?.value === 'default' && current.description) || current?.name || option?.currentValue || ''
 }
 
+/** So that an agent cannot repeat a refused call forever. */
+const MAX_REFUSALS = 10
+
+const addUsage = (a: Usage | null, b: Usage | null): Usage | null =>
+  a && b ? { tokens: a.tokens + b.tokens, cachedTokens: a.cachedTokens + b.cachedTokens, outputTokens: a.outputTokens + b.outputTokens } : a ?? b
+
 export class LocalAgents implements AgentRunner {
   readonly agents: Agent[]
   private env: Env
   private boardServer: BoardServer
-  private adapterPath: string
+  private adapters: Record<'claude' | 'codex', string>
   private probeDir: string
   private pluginPath: string
   private instructions: Instructions
@@ -110,13 +119,13 @@ export class LocalAgents implements AgentRunner {
   /** The model that each agent uses when the user chose none. */
   private defaultModels = new Map<string, string | undefined>()
 
-  constructor(options: { env: Env; boardServer: BoardServer; adapterPath: string; probeDir: string; pluginPath: string; instructions: Instructions; settings(): Pick<Settings, 'codegraph' | 'rtk'> }) {
+  constructor(options: { env: Env; boardServer: BoardServer; adapters: Record<'claude' | 'codex', string>; probeDir: string; pluginPath: string; instructions: Instructions; settings(): Pick<Settings, 'codegraph' | 'rtk'> }) {
     this.pluginPath = options.pluginPath
     this.instructions = options.instructions
     this.settings = options.settings
     this.env = clean(options.env)
     this.boardServer = options.boardServer
-    this.adapterPath = options.adapterPath
+    this.adapters = options.adapters
     this.probeDir = options.probeDir
     this.agents = findAgents(this.env)
   }
@@ -154,11 +163,17 @@ export class LocalAgents implements AgentRunner {
   }
 
   private launch(agent: Agent, extra: Env = {}): LaunchSpec {
-    if (agent.kind === 'claude') {
+    if (agent.kind === 'claude' || agent.kind === 'codex') {
       const node = which('node', this.env)
-      if (!node) throw new Error('Node.js is required to run Claude Code here, and it is not in the PATH of your shell.')
+      if (!node) throw new Error(`Node.js is required to run ${agent.label} here, and it is not in the PATH of your shell.`)
+      const args = [this.adapters[agent.kind]]
+      // The team does the work of subagents. The mode has this name because Codex expects a sandbox around it, and this app has none.
+      if (agent.kind === 'codex') return {
+        command: node, args,
+        env: { ...this.env, ...extra, CODEX_PATH: agent.command, CODEX_ACP_EXTERNAL_SANDBOX: 'true', CODEX_CONFIG: JSON.stringify({ agents: { enabled: false } }) }
+      }
       return {
-        command: node, args: [this.adapterPath],
+        command: node, args,
         env: { ...this.env, ...extra, CLAUDE_CODE_EXECUTABLE: agent.command, ...(agent.configDir ? { CLAUDE_CONFIG_DIR: agent.configDir } : {}) }
       }
     }
@@ -181,7 +196,7 @@ export class LocalAgents implements AgentRunner {
     const connection = new AcpConnection(this.launch(this.agent(agentId)), this.probeDir, { onUpdate() {}, onPermission: async () => false })
     try {
       await connection.initialize()
-      const info = await connection.newSession({ cwd: this.probeDir, mcpServers: [] })
+      const info = await this.newSession(connection, this.agent(agentId), { cwd: this.probeDir, mcpServers: [] })
       await connection.discardSession(info.sessionId)
       this.defaultModels.set(agentId, byCategory(info, 'model')?.currentValue)
       return info
@@ -190,15 +205,28 @@ export class LocalAgents implements AgentRunner {
     }
   }
 
+  private newSession(connection: AcpConnection, agent: Agent, params: SessionParams): Promise<SessionInfo> {
+    return connection.newSession(params).catch((e) => {
+      throw agent.kind === 'codex' && /^Authentication required/.test(e.message) ? new Error('Codex is not signed in. Run "codex login" in a terminal, then try again.') : e
+    })
+  }
+
   async open(options: OpenOptions): Promise<AgentHandle> {
     const agent = this.agent(options.role.agentId)
     const codegraph = this.required('codegraph', 'CodeGraph'), rtk = this.required('rtk', 'RTK')
     const seat = this.boardServer.register(options.actor, options.onPermission)
     const guardUrl = `${seat.url}/guard`
+    const calls = agent.kind === 'codex' ? new CodexCalls() : null
+    let refused = false
     const connection = new AcpConnection(this.launch(agent, { EZADEV_PERMISSION_URL: `${seat.url}/permission`, ...(codegraph && { EZADEV_GUARD_URL: guardUrl }), ...(rtk && { EZADEV_RTK: rtk }) }), options.cwd, {
-      onPermission: options.onPermission,
-      onUpdate: (update) => {
-        // Command Code has no hook for one run, so the app learns it from here.
+      onPermission: async (call) => {
+        const allowed = await options.onPermission(calls?.read(call) ?? call)
+        refused ||= !allowed
+        return allowed
+      },
+      onUpdate: (sent) => {
+        const update = calls && sent.sessionUpdate.startsWith('tool_call') ? calls.read(sent as SessionUpdate & ToolCallInfo) : sent
+        // Command Code has no hook for one run, and the app sets none for Codex, so it learns it from here.
         const call = update as unknown as ToolCallInfo
         if (update.sessionUpdate.startsWith('tool_call') && usesCodeGraph({ tool: toolTitle(call) ?? '', input: (call.rawInput ?? {}) as Record<string, unknown> })) options.actor.usedCodeGraph = true
         options.onUpdate(update)
@@ -224,7 +252,8 @@ export class LocalAgents implements AgentRunner {
         ...(agent.kind === 'claude' && {
           // "append" keeps the default prompt of Claude Code and its CLAUDE.md.
           _meta: { systemPrompt: { append: role }, claudeCode: { options: { disallowedTools: ['Task', 'Agent', 'Workflow'], settings: { hooks: { PreToolUse: hooks } } } } }
-        })
+        }),
+        ...(agent.kind === 'codex' && { systemPrompt: { mode: 'append', content: [{ type: 'text', text: role }] } })
       }
       let info: SessionInfo | null = null
       let resumed = false
@@ -236,13 +265,17 @@ export class LocalAgents implements AgentRunner {
         resumed = info !== null
       }
       if (!info) {
-        info = await connection.newSession(params)
+        info = await this.newSession(connection, agent, params)
         this.defaultModels.set(agent.id, byCategory(info, 'model')?.currentValue)
       }
       const { sessionId } = info
       if (agent.kind === 'opencode' && !seat.asks()) throw new Error('OpenCode did not load the plugin of this app, so it would use MCP tools without asking you. An update of OpenCode can cause this.')
       // The mode that asks. Without it a profile in "auto" pushes to a remote with no question.
       if (info.modes?.availableModes.some((m) => m.id === 'default')) await connection.setMode(sessionId, 'default')
+      if (agent.kind === 'codex') {
+        if (!info.modes?.availableModes.some((m) => m.id === CODEX_MODE)) throw new Error('Codex does not offer the mode in which it asks before each command and edit, so this app cannot use it. A rule of your organization or an update of Codex can cause this.')
+        await connection.setMode(sessionId, CODEX_MODE)
+      }
       let { model, effort } = options.role
       if (resumed) {
         // An old session keeps its last choice, also after the user went back to the default.
@@ -254,15 +287,27 @@ export class LocalAgents implements AgentRunner {
       // Another model can offer other efforts.
       if (offers(byCategory(info, 'thought_level'), effort)) await this.choose(connection, info, 'thought_level', effort)
 
-      let preamble = agent.kind === 'claude' || resumed ? '' : `<role_instructions>\n${role}\n</role_instructions>\n\n`
+      let preamble = agent.kind === 'claude' || agent.kind === 'codex' || resumed ? '' : `<role_instructions>\n${role}\n</role_instructions>\n\n`
       return {
         sessionId, resumed, close, model: modelName(byCategory(info, 'model')),
-        prompt: (text, files) => {
+        prompt: async (text, files) => {
           const full = preamble + text
           preamble = ''
-          return connection.prompt(sessionId, full, files)
+          refused = false
+          let { usage, cancelled } = await connection.prompt(sessionId, full, files)
+          // Codex ends its turn when a command or an edit is refused, and the other agents go on without it.
+          for (let again = 0; calls && cancelled && refused && again < MAX_REFUSALS; again++) {
+            refused = false
+            const next = await connection.prompt(sessionId, this.instructions.message('refused'))
+            usage = addUsage(usage, next.usage)
+            cancelled = next.cancelled
+          }
+          return usage
         },
-        cancel: () => connection.cancel(sessionId)
+        cancel: () => {
+          refused = false
+          connection.cancel(sessionId)
+        }
       }
     } catch (e) {
       close()

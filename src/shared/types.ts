@@ -14,7 +14,7 @@ export type TaskStatus =
 
 export interface Agent {
   id: string
-  kind: 'claude' | 'opencode' | 'cmd'
+  kind: 'claude' | 'opencode' | 'cmd' | 'codex'
   label: string
   command: string
   /** Claude Code profile folder. Absent for the default profile. */

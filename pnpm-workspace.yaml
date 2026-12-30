@@ -6,3 +6,6 @@ allowBuilds:
   node-pty: false
 minimumReleaseAgeExclude:
   - ghostty-web@0.4.0-next.42.gd38d376
+overrides:
+  # The app runs the Codex of the user, so it does not need a second copy of 378 MB.
+  '@agentclientprotocol/codex-acp>@openai/codex': '-'

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import type { ActiveRun, Agent, BackgroundCommand, Phase, Role, Run, Usage } from '../../shared/types.ts'
 import claude from './agents/claude.svg'
+import codex from './agents/codex.svg'
 import commandcode from './agents/commandcode.png'
 import opencode from './agents/opencode.svg'
 
@@ -34,7 +35,7 @@ export function RoleAvatar({ role, size = 28, busy = false }: { role: Role | und
 
 export const hueOf = (role: Role | undefined): string => `hue-${look(role)[1]}`
 
-const AGENT_ICONS: Record<Agent['kind'], string> = { claude, opencode, cmd: commandcode }
+const AGENT_ICONS: Record<Agent['kind'], string> = { claude, opencode, cmd: commandcode, codex }
 export function AgentMark({ agent }: { agent: Agent | undefined }) {
   return agent ? <img className={`agent-mark ${agent.kind}`} src={AGENT_ICONS[agent.kind]} alt="" /> : <span className="agent-mark" aria-hidden>?</span>
 }

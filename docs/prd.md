@@ -4,7 +4,7 @@
 One desktop app in which the user talks to a single orchestrator. The orchestrator plans software work in SDLC order and delegates it to a team of coding agents that are already installed on the computer.
 
 ## Requirements
-1. The user chooses the agent, model, and effort for each role. Supported: Claude Code with all its profiles, OpenCode, Command Code.
+1. The user chooses the agent, model, and effort for each role. Supported: Claude Code with all its profiles, OpenCode, Command Code, Codex.
 2. The window has three sections: sidebar (menu, projects, conversations), orchestrator chat, and kanban board.
 3. The orchestrator clarifies the request, writes a PRD and a tech spec, and creates the tasks. It first shows the acceptance criteria in the chat, and the app refuses criteria that the user has not answered to. A task has one to three, only about the request.
 4. A gate (reviewer, tester) approves or rejects a task. A rejected task returns to its assignee with the reasons.

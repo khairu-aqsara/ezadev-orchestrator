@@ -71,7 +71,7 @@ export function sourceOf({ agentLabel, model }: Pick<UsageRun, 'agentLabel' | 'm
   const [, provider, rest] = /^(.+?) \/ (.+)$/.exec(model) ?? []
   // The same model has the name "Claude Sonnet" in one agent and "Sonnet" in another.
   const name = (rest ?? model).replace(/^Claude (?=\w)/, '') || 'Unknown model'
-  return { provider: provider ?? (agentLabel.startsWith('Claude Code') ? 'Anthropic' : agentLabel), model: name }
+  return { provider: provider ?? (agentLabel.startsWith('Claude Code') ? 'Anthropic' : agentLabel === 'Codex' ? 'OpenAI' : agentLabel), model: name }
 }
 
 /** Round numbers for an axis from zero to at least the highest value. */

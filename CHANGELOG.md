@@ -2,6 +2,11 @@
 
 The features of Ezadev Orchestrator, newest first. The app has no numbered releases yet, so the entries are grouped by date.
 
+## 2026-12-30
+
+### Added
+- **Codex:** choose OpenAI's Codex as the agent of any role, with its models and efforts. The app asks you before risky commands, as with the other agents. It was tested with the real Codex but not yet with a real OpenAI account, and it shows tokens but no cost.
+
 ## 2026-12-29
 
 ### Added

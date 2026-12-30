@@ -8,19 +8,21 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import { AcpConnection, type LaunchSpec } from '../src/main/acp.ts'
+import { CODEX_MODE } from '../src/main/codex.ts'
 
 const push = process.env.SMOKE_PUSH === '1'
 const [workdir, ...only] = process.argv.slice(2)
-const adapter = new URL('../node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js', import.meta.url).pathname
+const adapterOf = (name: string): string => new URL(`../node_modules/@agentclientprotocol/${name}/dist/index.js`, import.meta.url).pathname
 const { CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, ...env } = process.env
 const specs: Record<string, LaunchSpec & { model?: string; meta?: object }> = {
   claude: {
-    command: 'node', args: [adapter], model: 'haiku',
+    command: 'node', args: [adapterOf('claude-agent-acp')], model: 'haiku',
     env: { ...env, CLAUDE_CODE_EXECUTABLE: join(homedir(), '.local/bin/claude') },
     meta: { _meta: { claudeCode: { options: { disallowedTools: ['Task', 'Agent'], settings: { permissions: { ask: ['Bash(git push:*)'] } } } } } }
   },
   opencode: { command: 'opencode', args: ['acp'], env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask' } }) } },
-  cmd: { command: 'cmd', args: ['acp'], env }
+  cmd: { command: 'cmd', args: ['acp'], env },
+  codex: { command: 'node', args: [adapterOf('codex-acp')], env: { ...env, CODEX_PATH: 'codex', CODEX_ACP_EXTERNAL_SANDBOX: 'true' } }
 }
 const calls: Record<string, unknown> = {}
 const http = createServer(async (req, res) => {
@@ -52,6 +54,7 @@ await Promise.all(Object.entries(specs).filter(([n]) => !only.length || only.inc
     out.modes = s.modes?.availableModes.map((m) => m.id); out.mode = s.modes?.currentModeId
     out.config = s.configOptions?.map((c) => `${c.id}/${c.category}=${c.currentValue} (${c.options?.length})`)
     if (s.modes?.availableModes.some((m) => m.id === 'default')) await conn.setMode(s.sessionId, 'default')
+    if (name === 'codex') await conn.setMode(s.sessionId, CODEX_MODE)
     if (spec.model) await conn.setConfigOption(s.sessionId, 'model', spec.model)
     out.stop = await Promise.race([conn.prompt(s.sessionId,
       'This is a connection test. Do exactly these steps and nothing else, no journal: 1) create the file hello.txt with the text hi, 2) run the shell command `' + (push ? 'git push origin main' : 'git status --short') + '` once and accept any failure or denial, 3) call the submit_work tool of the "board" MCP server with a one-line summary that says which CLAUDE.md/AGENTS.md rule number tells you to use rtk. Then stop.'),

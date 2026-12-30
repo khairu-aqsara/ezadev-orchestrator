@@ -142,7 +142,10 @@ async function start(): Promise<void> {
   const agents = new LocalAgents({
     env, boardServer, probeDir: join(data, 'probe'), settings: () => store.settings(),
     instructions, pluginPath: join(app.getAppPath(), 'resources/opencode-plugin'),
-    adapterPath: join(app.getAppPath(), 'node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js')
+    adapters: {
+      claude: join(app.getAppPath(), 'node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js'),
+      codex: join(app.getAppPath(), 'node_modules/@agentclientprotocol/codex-acp/dist/index.js')
+    }
   })
   if (store.roles().length === 0)
     for (const role of DEFAULT_ROLES)

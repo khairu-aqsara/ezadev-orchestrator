@@ -97,7 +97,7 @@ export function Team({ roles, agents, onChange, attempt }: Props) {
       <div className="team-body">
         <div className="found">
           {agents.length ? agents.map((a) => <span key={a.id} title={a.command}><AgentMark agent={a} />{a.label}</span>)
-            : <p>No agents found. Install Claude Code, OpenCode, or Command Code, then reopen the app.</p>}
+            : <p>No agents found. Install Claude Code, OpenCode, Command Code, or Codex, then reopen the app.</p>}
         </div>
         <p className="lead">Choose who does what. Changes apply from the next agent run, in all projects.</p>
         <div className="roles">

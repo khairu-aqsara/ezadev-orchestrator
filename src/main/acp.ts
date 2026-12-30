@@ -181,8 +181,8 @@ export class AcpConnection {
     return this.request('session/set_mode', { sessionId, modeId }, STARTUP_TIMEOUT_MS)
   }
 
-  /** Runs one turn. Returns null when the agent does not tell its usage. */
-  async prompt(sessionId: string, text: string, files: Attachment[] = []): Promise<Usage | null> {
+  /** Runs one turn. The usage is null when the agent does not tell it. */
+  async prompt(sessionId: string, text: string, files: Attachment[] = []): Promise<{ usage: Usage | null; cancelled: boolean }> {
     const shown = files.flatMap((f): object[] => {
       if (!SHOWN_IMAGES.includes(f.mime)) return [{ type: 'resource_link', uri: pathToFileURL(f.path).href, name: f.name, mimeType: f.mime }]
       const shown = f.smaller ?? f.path
@@ -191,7 +191,7 @@ export class AcpConnection {
       return [{ type: 'image', mimeType: f.smaller ? 'image/jpeg' : f.mime, data: readFileSync(shown, 'base64') }]
     })
     const res = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }, ...shown] })
-    return toUsage(res.usage)
+    return { usage: toUsage(res.usage), cancelled: res.stopReason === 'cancelled' }
   }
 
   cancel(sessionId: string): void {

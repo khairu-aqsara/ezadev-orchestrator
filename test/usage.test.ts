@@ -49,6 +49,7 @@ test('groups have the sums of their runs, the most expensive first, then the one
 })
 
 test('one model has one name in all agents', () => {
+  expect(sourceOf({ agentLabel: 'Codex', model: '6.2 Sol' })).toEqual({ provider: 'OpenAI', model: '6.2 Sol' })
   expect(sourceOf({ agentLabel: 'OpenCode', model: 'Anthropic / Claude Sonnet 5.6' })).toEqual({ provider: 'Anthropic', model: 'Sonnet 5.6' })
   expect(sourceOf({ agentLabel: 'Claude Code (work)', model: 'Sonnet 5.6' })).toEqual({ provider: 'Anthropic', model: 'Sonnet 5.6' })
   expect(sourceOf({ agentLabel: 'Command Code', model: 'DeepSeek V4.1 Flash (latest)' })).toEqual({ provider: 'Command Code', model: 'DeepSeek V4.1 Flash (latest)' })
