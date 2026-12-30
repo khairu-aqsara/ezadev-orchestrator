@@ -36,7 +36,7 @@ interface Props {
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 export function Changes({ snapshot, task, attempt }: Props) {
-  const { conversation, tasks, activeRuns } = snapshot
+  const { conversation, messages, tasks, activeRuns } = snapshot
   const [set, setSet] = useState<ChangeSet | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [choices, setChoices] = useState<Record<string, boolean>>({})
@@ -64,6 +64,8 @@ export function Changes({ snapshot, task, attempt }: Props) {
   }, [conversation.id, conversation.projectId, task?.id])
   // A snapshot of the project costs time, so only a real step loads it again, or the return of the user from an editor.
   const step = tasks.map((t) => t.status).join() + activeRuns.map((r) => r.id).join()
+    // The app notes each switch of the branch in the chat.
+    + messages.findLast((m) => m.author === 'system')?.id
   useEffect(() => void load(), [load, step])
   useEffect(() => {
     window.addEventListener('focus', load)

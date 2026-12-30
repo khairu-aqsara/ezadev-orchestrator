@@ -9,6 +9,7 @@ import { api } from './api.ts'
 import { prepare, Sent, Uploads } from './Attachments.tsx'
 import type { Panel } from './App.tsx'
 import { Markdown } from './Markdown.tsx'
+import { Picker } from './Picker.tsx'
 import { branchName, type Git } from './Tools.tsx'
 import { AgentMark, BackgroundCommands, Elapsed, lastLine, PHASES, RoleAvatar } from './visuals.tsx'
 import { shortcut } from './platform.ts'
@@ -170,7 +171,8 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git: { i
           </div>
         </form>
         {git && <BranchMenu from={branchName(git)} title={conversation.title} onTools={onTools}
-          onCreate={(name) => attempt(async () => { await api.createBranch(conversation.id, name); document.getElementById('branch-menu')?.hidePopover(); refresh() })} />}
+          onOpen={() => api.branches(conversation.projectId)}
+          onGo={(method, name) => attempt(async () => { await api[method](conversation.id, name); document.getElementById('branch-menu')?.hidePopover(); refresh() })} />}
         {/* Outside the form, because Enter in the model filter would send the message. */}
         {orchestrator && (
           <section id="orchestrator-model" className="model-menu" popover="auto" aria-label="Model for this conversation"
@@ -200,20 +202,33 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git: { i
 const branchFrom = (title: string): string =>
   title.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50).replace(/^-+|-+$/g, '')
 
-function BranchMenu({ from, title, onCreate, onTools }: { from: string; title: string; onCreate(name: string): Promise<void>; onTools(): void }) {
+interface BranchMenuProps {
+  from: string
+  title: string
+  onOpen(): Promise<string[]>
+  onGo(method: 'createBranch' | 'switchBranch', name: string): Promise<void>
+  onTools(): void
+}
+
+function BranchMenu({ from, title, onOpen, onGo, onTools }: BranchMenuProps) {
+  const [branches, setBranches] = useState<string[]>([])
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const field = useRef<HTMLInputElement>(null)
-  const create = async (): Promise<void> => {
+  const go = async (method: 'createBranch' | 'switchBranch', name: string): Promise<void> => {
     setBusy(true)
-    await onCreate(name.trim())
+    await onGo(method, name)
     setBusy(false)
   }
   return (
-    <section id="branch-menu" className="model-menu branch-menu" popover="auto" aria-label="New branch"
-      onToggle={(e) => { if (e.newState === 'open') { setName(branchFrom(title)); field.current?.focus() } }}>
+    <section id="branch-menu" className="model-menu branch-menu" popover="auto" aria-label="Branch"
+      onToggle={(e) => { if (e.newState === 'open') { setName(branchFrom(title)); field.current?.focus(); void onOpen().then(setBranches, () => setBranches([])) } }}>
+      {branches.some((b) => b !== from) && <>
+        <h2>Switch branch</h2>
+        <Picker value={from} choices={busy ? null : branches.map((b) => ({ value: b, name: b }))} onPick={(b) => void go('switchBranch', b)} />
+      </>}
       <h2>New branch</h2>
-      <form className="row" onSubmit={(e) => { e.preventDefault(); void create() }}>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); void go('createBranch', name.trim()) }}>
         <input ref={field} value={name} aria-label="Branch name" placeholder="Branch name" spellCheck={false} onChange={(e) => setName(e.target.value)} />
         <button className="primary" disabled={busy || !name.trim()}><GitBranch size={14} />Create</button>
       </form>

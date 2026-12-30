@@ -361,6 +361,12 @@ async function start(): Promise<void> {
       store.addMessage(id, 'system', `You created the branch ${name} and switched to it.`)
       changed(id)
     },
+    branches: (projectId) => changes.branches(projectId),
+    async switchBranch(id, name) {
+      await changes.switchBranch(id, name)
+      store.addMessage(id, 'system', `You switched to the branch ${name}.`)
+      changed(id)
+    },
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
     object: async (id, comments) => engineRef.object(id, comments),
     signOff: async (id) => engineRef.signOff(id),

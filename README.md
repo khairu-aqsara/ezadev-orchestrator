@@ -41,7 +41,7 @@ The team has an orchestrator, analyst, architect, database engineer, implementor
 - **Earlier decisions:** the orchestrator knows what you decided in earlier requests of the project, and asks you when a new one contradicts it.
 - **Permissions:** deny a request, allow it once, or always allow it in that project.
 - **Changes:** see what each task changed, send files back with a comment, or undo a task. Before you sign off, you can also select lines and let the orchestrator check your objection.
-- **Commit and push:** let an agent write the commit message from the files you choose, then commit and push. Click the branch below the message field to start a new one.
+- **Commit and push:** let an agent write the commit message from the files you choose, then commit and push. Click the branch below the message field to start a new one or switch to another.
 - **Project settings:** each project has its own checks, lessons for the team, and permission rules.
 - **Usage:** see the tokens and estimated cost of each request. The cost is calculated at API prices, so it is not what your subscription charges.
 - **Cost and usage page:** see what all projects cost by week, month, year, or all time, split by project, provider and model, task, and team member.

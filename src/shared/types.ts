@@ -436,6 +436,10 @@ export interface Api {
   push(conversationId: number): Promise<void>
   /** Starts a branch at the current commit and switches to it. */
   createBranch(conversationId: number, name: string): Promise<void>
+  /** The branches on this computer, the one with the latest commit first. */
+  branches(projectId: number): Promise<string[]>
+  /** Refuses while agents work in the project. */
+  switchBranch(conversationId: number, name: string): Promise<void>
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
   /** The orchestrator checks the comments, and rejects a task when they are right. */
   object(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>

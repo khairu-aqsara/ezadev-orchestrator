@@ -150,6 +150,31 @@ test('a new branch keeps the open changes, and a push sends it to the remote bra
   await expect(changes.push(conversation)).rejects.toThrow('rejected')
 })
 
+test('a switch of the branch loses no change and waits for the agents', async () => {
+  repo(); git('branch', 'fix/login'); git('switch', '-qc', 'other'); write('old.txt', 'other\n'); write('secret.txt', 'theirs\n')
+  git('add', '-f', '.'); git('commit', '-qm', 'second', '--date=2030-01-01T00:00:00Z'); git('switch', '-q', 'main')
+  const project = store.projectOf(conversation).id
+  expect((await changes.branches(project)).sort()).toEqual(['fix/login', 'main', 'other'])
+
+  write('old.txt', 'open edit\n')
+  await expect(changes.switchBranch(conversation, 'other')).rejects.toThrow('would be overwritten')
+  await changes.switchBranch(conversation, 'fix/login')
+  expect(git('branch', '--show-current')).toBe('fix/login')
+  expect(readFileSync(join(dir, 'old.txt'), 'utf8')).toBe('open edit\n')
+
+  git('checkout', '-q', 'old.txt'); write('secret.txt', 'mine\n')
+  await expect(changes.switchBranch(conversation, 'other')).rejects.toThrow('would be overwritten')
+  expect(readFileSync(join(dir, 'secret.txt'), 'utf8')).toBe('mine\n')
+  rmSync(join(dir, 'secret.txt'))
+
+  // Also an agent of another conversation, because all share the folder.
+  const run = store.startRun({ conversationId: store.createConversation(project), taskId: null, roleId: 'r', agentLabel: 'a', model: '', purpose: 'plan' })
+  await expect(changes.switchBranch(conversation, 'other')).rejects.toThrow('Agents work in this project')
+  store.endRun(run, 'finished')
+  await changes.switchBranch(conversation, 'other')
+  expect(git('branch', '--show-current')).toBe('other')
+})
+
 test('a run that a quit cut off still shows its changes', async () => {
   const task = addTask('a.txt')
   await begin(task)

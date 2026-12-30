@@ -376,6 +376,23 @@ export class Changes {
     await this.git(this.store.projectOf(conversationId).path, ['switch', '-q', '--no-track', '-c', name])
   }
 
+  /** The branches on this computer, the one with the latest commit first. */
+  async branches(projectId: number): Promise<string[]> {
+    const { path } = this.store.projects().find((p) => p.id === projectId)!
+    return (await this.git(path, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:lstrip=2)', 'refs/heads'])).split('\n').filter(Boolean)
+  }
+
+  /** Git refuses when the other branch would overwrite an uncommitted change. */
+  async switchBranch(conversationId: number, name: string): Promise<void> {
+    const { id, path } = this.store.projectOf(conversationId)
+    // In the queue, so that no snapshot sees half of the files.
+    await this.queue(id, async () => {
+      const busy = this.store.projects().find((p) => p.id === id)!.conversations.some((c) => this.store.activeRuns(c.id).length > 0)
+      if (busy) throw new Error('Agents work in this project now, and a switch would change the files under them. Pause the work or wait until they finish.')
+      await this.git(path, ['switch', '-q', '--no-guess', '--no-overwrite-ignore', name])
+    })
+  }
+
   private async committable(path: string, paths: string[]): Promise<string[]> {
     const tracked = new Set((await this.git(path, ['ls-files', '-z', '--', ...paths])).split('\0'))
     const known = paths.filter((p) => tracked.has(p) || existsSync(join(path, p)))
