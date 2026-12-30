@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, CircleCheck, CircleX, FileDiff, FileMinus2, FilePlus2, GitCommitHorizontal, type LucideIcon, MessageSquarePlus, SearchCheck, Undo2, X } from 'lucide-react'
+import { isCovered } from '../../shared/scope.ts'
 import type { ChangeSet, FileChange, Snapshot, Task } from '../../shared/types.ts'
 import { api, errorText } from './api.ts'
 
@@ -72,8 +73,11 @@ export function Changes({ snapshot, task, attempt }: Props) {
 
   const owner = (f: FileChange): Task | undefined => tasks.find((t) => t.id === f.taskId)
   const ready = (f: FileChange): boolean => !f.committed && ['done', 'cancelled', undefined].includes(owner(f)?.status)
+  // On Windows, the folder has backslashes, but git paths never do.
+  const planning = conversation.docsDir ? [conversation.docsDir.replaceAll('\\', '/')] : []
   // A file with earlier edits of the user starts without a check mark, because a commit takes those edits too.
-  const isChosen = (f: FileChange): boolean => choices[f.path] ?? !f.mixed
+  // The planning notes also do. Otherwise, the commit button stays after all code is committed.
+  const isChosen = (f: FileChange): boolean => choices[f.path] ?? (!f.mixed && !isCovered(f.path, planning))
   const chosen = files.filter((f) => ready(f) && isChosen(f))
   const takesNotes = (f: FileChange): boolean => owner(f)?.status === 'signoff'
   const written = files.flatMap((f) => [
@@ -127,10 +131,10 @@ export function Changes({ snapshot, task, attempt }: Props) {
           <p>{task.undone ? 'You undid this task. These changes are no longer in the project.' : 'Undo puts these files back as they were before this task.'}</p>
           {!task.undone && <button disabled={busy} onClick={undo}><Undo2 size={14} />Undo this task</button>}
         </footer>
-      ) : (branch ? files.some((f) => !f.committed) && (
+      ) : (branch ? chosen.length > 0 && (
         <form className="changes-bar" onSubmit={(e) => { e.preventDefault(); void act(() => api.commit(conversation.id, chosen.map((f) => f.path), message.trim())) }}>
           <input value={message} aria-label="Commit message" placeholder="Commit message" onChange={(e) => setMessage(e.target.value)} />
-          <button className="primary" disabled={busy || !chosen.length || !message.trim()} title={`Commits to ${branch}. It does not push.`}>
+          <button className="primary" disabled={busy || !message.trim()} title={`Commits to ${branch}. It does not push.`}>
             <GitCommitHorizontal size={15} />Commit {count(chosen.length, 'file')} to <span className="ellipsis">{branch}</span>
           </button>
         </form>

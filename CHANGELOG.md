@@ -7,6 +7,9 @@ The features of Ezadev Orchestrator, newest first. The app has no numbered relea
 ### Added
 - **Codex:** choose OpenAI's Codex as the agent of any role, with its models and efforts. The app asks you before risky commands, as with the other agents. It was tested with the real Codex but not yet with a real OpenAI account, and it shows tokens but no cost.
 
+### Changed
+- **Commit in the Changes panel:** the planning notes of a request start without a check mark, and the commit button shows only when a file is checked. Check the notes if you want them in git.
+
 ## 2026-12-29
 
 ### Added
