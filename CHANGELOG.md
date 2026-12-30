@@ -5,6 +5,9 @@ The features of Ezadev Orchestrator, newest first. The app has no numbered relea
 ## 2026-12-30
 
 ### Added
+- **Generate a commit message:** in the Changes panel, **Generate message** lets the agent of the orchestrator write the message from the files you checked. You can edit it before you commit. This uses tokens, and the cost page counts them.
+- **Push:** commit and push in one step from the Changes panel, or push commits that the remote does not have yet. The app pushes only when you click, and never by force.
+- **New branch:** click the branch below the message field to create a branch and switch to it. Your uncommitted changes stay in your files. The button that opens git and the terminal is now in this menu.
 - **Codex:** choose OpenAI's Codex as the agent of any role, with its models and efforts. The app asks you before risky commands, as with the other agents. It was tested with the real Codex but not yet with a real OpenAI account, and it shows tokens but no cost.
 
 ### Changed

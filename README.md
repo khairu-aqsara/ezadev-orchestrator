@@ -29,7 +29,7 @@ The same goes for the optional tools below. If one is missing, the app shows you
 2. **It writes the plan.** You get a PRD, a tech spec, and tasks on a board. Work starts when you approve.
 3. **The team works.** Tasks that change different files run at the same time, up to the limit you set (1 to 6).
 4. **Each task is checked.** The app runs your project's own checks, such as a type check and the tests. Then the reviewer and the tester judge the task. Wrong work goes back with the reasons, and an unclear task goes to the orchestrator, who corrects it.
-5. **You sign off.** Only you can move a task to Done. The app can commit the files you choose, and it never pushes.
+5. **You sign off.** Only you can move a task to Done. The app can commit the files you choose, and it pushes only when you click the button for it.
 
 The team has an orchestrator, analyst, architect, database engineer, implementor, reviewer, and tester. You choose the agent, model, and effort for each one.
 
@@ -41,6 +41,7 @@ The team has an orchestrator, analyst, architect, database engineer, implementor
 - **Earlier decisions:** the orchestrator knows what you decided in earlier requests of the project, and asks you when a new one contradicts it.
 - **Permissions:** deny a request, allow it once, or always allow it in that project.
 - **Changes:** see what each task changed, send files back with a comment, or undo a task. Before you sign off, you can also select lines and let the orchestrator check your objection.
+- **Commit and push:** let an agent write the commit message from the files you choose, then commit and push. Click the branch below the message field to start a new one.
 - **Project settings:** each project has its own checks, lessons for the team, and permission rules.
 - **Usage:** see the tokens and estimated cost of each request. The cost is calculated at API prices, so it is not what your subscription charges.
 - **Cost and usage page:** see what all projects cost by week, month, year, or all time, split by project, provider and model, task, and team member.

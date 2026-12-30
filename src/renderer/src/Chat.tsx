@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUp, Bug, Check, CheckCheck, DraftingCompass, FileText, GitBranch, Info, ChevronDown, ListChecks, type LucideIcon, OctagonAlert, Paperclip, Rocket, Scale, ShieldAlert, Square, Undo2, Wrench, X
 } from 'lucide-react'
-import type { Agent, Approval, DocumentKind, GitInfo, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
+import type { Agent, Approval, DocumentKind, Project, Role, Snapshot, Upload } from '../../shared/types.ts'
 import { AgentFields, useAgentOptions } from './AgentFields.tsx'
 import { TokensButton } from './BoardPane.tsx'
 import { api } from './api.ts'
 import { prepare, Sent, Uploads } from './Attachments.tsx'
 import type { Panel } from './App.tsx'
 import { Markdown } from './Markdown.tsx'
-import { branchName } from './Tools.tsx'
+import { branchName, type Git } from './Tools.tsx'
 import { AgentMark, BackgroundCommands, Elapsed, lastLine, PHASES, RoleAvatar } from './visuals.tsx'
 import { shortcut } from './platform.ts'
 
@@ -33,11 +33,11 @@ interface Props {
   attempt(action: () => Promise<unknown>): Promise<void>
   onPanel(panel: Panel): void
   onTeam(): void
-  git: GitInfo | null | undefined
+  git: Git
   onTools(): void
 }
 
-export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onPanel, onTeam, onTools }: Props) {
+export function Chat({ snapshot, project, solo, roles, agents, attempt, git: { info: git, refresh }, onPanel, onTeam, onTools }: Props) {
   const { conversation, messages, documents, approvals, activeRuns, tasks, background } = snapshot
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<Upload[]>([])
@@ -162,13 +162,15 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onP
               <AgentMark agent={backup ?? agent} /><span className="ellipsis">{backup ? `${backup.label} · backup` : <>{agent?.label ?? 'No agent chosen'}{orchestrator?.model && ` · ${orchestrator.model}`}</>}</span><ChevronDown size={13} />
             </button>
             {git && (
-              <button type="button" className="agent-chip branch-chip" title={`Branch ${branchName(git)}${git.files.length ? `, ${git.files.length} uncommitted` : ''}. Show or hide git and terminal (${shortcut('J')})`} onClick={onTools}>
+              <button type="button" className="agent-chip branch-chip" title={`Branch ${branchName(git)}${git.files.length ? `, ${git.files.length} uncommitted` : ''}. Create a branch`} popoverTarget="branch-menu">
                 <GitBranch size={13} /><span className="ellipsis">{branchName(git)}</span>{git.files.length > 0 && <i aria-label="Uncommitted files" />}
               </button>
             )}
             <button className="send" disabled={!draft.trim() && !files.length} aria-label="Send" title="Send"><ArrowUp size={18} strokeWidth={2.4} /></button>
           </div>
         </form>
+        {git && <BranchMenu from={branchName(git)} title={conversation.title} onTools={onTools}
+          onCreate={(name) => attempt(async () => { await api.createBranch(conversation.id, name); document.getElementById('branch-menu')?.hidePopover(); refresh() })} />}
         {/* Outside the form, because Enter in the model filter would send the message. */}
         {orchestrator && (
           <section id="orchestrator-model" className="model-menu" popover="auto" aria-label="Model for this conversation"
@@ -191,6 +193,33 @@ export function Chat({ snapshot, project, solo, roles, agents, attempt, git, onP
         )}
       </div>
     </main>
+  )
+}
+
+/** The title as a branch name, in letters that each git host accepts. */
+const branchFrom = (title: string): string =>
+  title.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50).replace(/^-+|-+$/g, '')
+
+function BranchMenu({ from, title, onCreate, onTools }: { from: string; title: string; onCreate(name: string): Promise<void>; onTools(): void }) {
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const create = async (): Promise<void> => {
+    setBusy(true)
+    await onCreate(name.trim())
+    setBusy(false)
+  }
+  return (
+    <section id="branch-menu" className="model-menu branch-menu" popover="auto" aria-label="New branch"
+      onToggle={(e) => { if (e.newState === 'open') { setName(branchFrom(title)); field.current?.focus() } }}>
+      <h2>New branch</h2>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); void create() }}>
+        <input ref={field} value={name} aria-label="Branch name" placeholder="Branch name" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+        <button className="primary" disabled={busy || !name.trim()}><GitBranch size={14} />Create</button>
+      </form>
+      <p className="muted">Starts from {from} and switches to it. Uncommitted changes stay in your files.</p>
+      <div className="row"><button type="button" className="soft" popoverTarget="branch-menu" popoverTargetAction="hide" onClick={onTools}>Show or hide git and terminal ({shortcut('J')})</button></div>
+    </section>
   )
 }
 

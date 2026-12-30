@@ -109,6 +109,47 @@ test('a commit takes only the chosen files', async () => {
   expect(files.some((f) => f.mixed)).toBe(false)
 })
 
+test('the text for a commit message holds only the chosen files, and leaves the index alone', async () => {
+  write('[new].txt', 'born\n'); git('init', '-q', '-b', 'main')
+  expect((await changes.commitPreview(conversation, ['[new].txt'])).diff).toContain('+born')
+  rmSync(join(dir, '[new].txt')); repo()
+  write('mine.txt', 'staged edit\n'); git('add', 'mine.txt'); write('old.txt', 'one\n2\n'); write('[new].txt', 'x\n'); rmSync(join(dir, 'kept.log'))
+  const before = git('status', '--porcelain')
+  const { diff, subjects } = await changes.commitPreview(conversation, ['[new].txt', 'old.txt', 'kept.log'])
+  expect(diff).toContain('-two\n+2'); expect(diff).toContain('+x'); expect(diff).toContain('deleted file')
+  expect(diff).not.toContain('mine.txt')
+  expect(subjects).toBe('first')
+  expect(git('status', '--porcelain')).toBe(before)
+})
+
+test('a new branch keeps the open changes, and a push sends it to the remote branch of the same name', async () => {
+  repo()
+  await expect(changes.push(conversation)).rejects.toThrow('no remote')
+  execFileSync('git', ['init', '-q', '--bare', join(root, 'remote.git')])
+  git('remote', 'add', 'origin', join(root, 'remote.git'))
+  // With this setting, a plain push of git would send the new branch to main.
+  git('config', 'push.default', 'upstream'); git('config', 'branch.autoSetupMerge', 'always')
+  expect((await changes.info(dir))!.push).toEqual({ remote: 'origin', commits: 1 })
+  expect(await changes.push(conversation)).toBe('origin/main')
+  const main = git('rev-parse', 'main')
+
+  write('old.txt', 'open edit\n')
+  await changes.createBranch(conversation, 'fix/login')
+  expect(readFileSync(join(dir, 'old.txt'), 'utf8')).toBe('open edit\n')
+  expect(await changes.info(dir)).toMatchObject({ branch: 'fix/login', push: { remote: 'origin', commits: 0 } })
+  await expect(changes.createBranch(conversation, 'main')).rejects.toThrow('already exists')
+  await expect(changes.createBranch(conversation, 'a b')).rejects.toThrow('not a valid branch name')
+
+  await changes.commit(conversation, ['old.txt'], 'edit')
+  expect((await changes.info(dir))!.push).toEqual({ remote: 'origin', commits: 1 })
+  expect(await changes.push(conversation)).toBe('origin/fix/login')
+  expect(git('ls-remote', 'origin', 'refs/heads/main')).toContain(main)
+  expect(await changes.info(dir)).toMatchObject({ upstream: { name: 'origin/fix/login', ahead: 0 }, push: { commits: 0 } })
+
+  git('commit', '-q', '--amend', '-m', 'other')
+  await expect(changes.push(conversation)).rejects.toThrow('rejected')
+})
+
 test('a run that a quit cut off still shows its changes', async () => {
   const task = addTask('a.txt')
   await begin(task)
@@ -216,7 +257,7 @@ test('undo changes nothing when the old content is gone', async () => {
 test('git info shows the branch, its distance to the remote, the uncommitted files, and the latest commits', async () => {
   expect(await changes.info(dir)).toBeNull()
   git('init', '-q', '-b', 'main')
-  expect(await changes.info(dir)).toEqual({ branch: 'main', head: null, upstream: null, files: [], commits: [] })
+  expect(await changes.info(dir)).toEqual({ branch: 'main', head: null, upstream: null, push: null, files: [], commits: [] })
   repo()
   git('clone', '-q', '--bare', '.', join(root, 'remote.git')); git('remote', 'add', 'origin', join(root, 'remote.git'))
   git('fetch', '-q'); git('branch', '-q', '-u', 'origin/main')

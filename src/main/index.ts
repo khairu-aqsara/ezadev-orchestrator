@@ -336,6 +336,31 @@ async function start(): Promise<void> {
       changed(id)
       return hash
     },
+    async commitMessage(id, paths) {
+      const { diff, subjects } = await changes.commitPreview(id, paths)
+      const conversation = store.conversation(id)!
+      const choice = engineRef.backupIn(id) ?? { ...store.role('orchestrator')!, ...conversation.orchestrator }
+      const answer = await agents.ask(choice, instructions.message('commit-message', { request: conversation.title, subjects: subjects || 'None', diff }))
+      // The user can delete the conversation while the agent writes.
+      if (store.conversation(id)) {
+        const run = store.startRun({ conversationId: id, taskId: null, roleId: 'orchestrator', agentLabel: agents.label(choice.agentId), model: answer.model || choice.model, purpose: 'plan' })
+        if (answer.usage) store.addUsage(run, answer.usage)
+        if (answer.cost !== null) store.addCost(run, answer.sessionId, answer.cost, false)
+        store.endRun(run, 'finished')
+        changed(id)
+      }
+      return answer.text
+    },
+    async push(id) {
+      const target = await changes.push(id)
+      store.addMessage(id, 'system', `You pushed to ${target}.`)
+      changed(id)
+    },
+    async createBranch(id, name) {
+      await changes.createBranch(id, name)
+      store.addMessage(id, 'system', `You created the branch ${name} and switched to it.`)
+      changed(id)
+    },
     sendBack: async (id, comments) => engineRef.sendBack(id, comments),
     object: async (id, comments) => engineRef.object(id, comments),
     signOff: async (id) => engineRef.signOff(id),

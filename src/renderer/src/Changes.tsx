@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, CircleCheck, CircleX, FileDiff, FileMinus2, FilePlus2, GitCommitHorizontal, type LucideIcon, MessageSquarePlus, SearchCheck, Undo2, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, CircleCheck, CircleX, FileDiff, FileMinus2, FilePlus2, GitCommitHorizontal, type LucideIcon, MessageSquarePlus, SearchCheck, Sparkles, Undo2, X } from 'lucide-react'
 import { isCovered } from '../../shared/scope.ts'
-import type { ChangeSet, FileChange, Snapshot, Task } from '../../shared/types.ts'
+import type { ChangeSet, FileChange, GitInfo, Snapshot, Task } from '../../shared/types.ts'
 import { api, errorText } from './api.ts'
 
 const STATUSES: Record<FileChange['status'], { name: string; icon: LucideIcon }> = {
@@ -43,20 +43,25 @@ export function Changes({ snapshot, task, attempt }: Props) {
   const [comments, setComments] = useState<Record<string, string>>({})
   const [notes, setNotes] = useState<Note[]>([])
   const [message, setMessage] = useState(conversation.title)
+  const [push, setPush] = useState<GitInfo['push']>(null)
   const [busy, setBusy] = useState(false)
+  const [writing, setWriting] = useState(false)
   const latest = useRef(0)
 
   const load = useCallback(async () => {
     const request = ++latest.current
     try {
-      const next = await api.changes(conversation.id, task?.id ?? null)
+      const [next, git] = await Promise.all([
+        api.changes(conversation.id, task?.id ?? null), task ? null : api.gitInfo(conversation.projectId).catch(() => null)
+      ])
       if (request !== latest.current) return
       setSet(next)
+      setPush(git?.push ?? null)
       setError(null)
     } catch (e) {
       if (request === latest.current) setError(errorText(e))
     }
-  }, [conversation.id, task?.id])
+  }, [conversation.id, conversation.projectId, task?.id])
   // A snapshot of the project costs time, so only a real step loads it again, or the return of the user from an editor.
   const step = tasks.map((t) => t.status).join() + activeRuns.map((r) => r.id).join()
   useEffect(() => void load(), [load, step])
@@ -91,6 +96,17 @@ export function Changes({ snapshot, task, attempt }: Props) {
     await attempt(action)
     setBusy(false)
     await load()
+  }
+  const commit = (andPush: boolean) => act(async () => {
+    await api.commit(conversation.id, chosen.map((f) => f.path), message.trim())
+    // It describes these files, not the next ones.
+    setMessage(conversation.title)
+    if (andPush) await api.push(conversation.id)
+  })
+  const write = async (): Promise<void> => {
+    setWriting(true)
+    await attempt(async () => setMessage(await api.commitMessage(conversation.id, chosen.map((f) => f.path))))
+    setWriting(false)
   }
   const undo = () => confirm(`Undo T${task!.seq}? Its files go back to their content before this task. Work of other tasks that relies on it can break.`) && act(() => api.undoTask(task!.id))
   const send = (method: 'sendBack' | 'object') => act(async () => {
@@ -131,13 +147,28 @@ export function Changes({ snapshot, task, attempt }: Props) {
           <p>{task.undone ? 'You undid this task. These changes are no longer in the project.' : 'Undo puts these files back as they were before this task.'}</p>
           {!task.undone && <button disabled={busy} onClick={undo}><Undo2 size={14} />Undo this task</button>}
         </footer>
-      ) : (branch ? chosen.length > 0 && (
-        <form className="changes-bar" onSubmit={(e) => { e.preventDefault(); void act(() => api.commit(conversation.id, chosen.map((f) => f.path), message.trim())) }}>
-          <input value={message} aria-label="Commit message" placeholder="Commit message" onChange={(e) => setMessage(e.target.value)} />
-          <button className="primary" disabled={busy || !message.trim()} title={`Commits to ${branch}. It does not push.`}>
-            <GitCommitHorizontal size={15} />Commit {count(chosen.length, 'file')} to <span className="ellipsis">{branch}</span>
-          </button>
+      ) : (branch ? chosen.length > 0 ? (
+        <form className="changes-bar commit" onSubmit={(e) => { e.preventDefault(); void commit(false) }}>
+          <textarea rows={1} value={message} readOnly={writing} aria-label="Commit message" placeholder="Commit message" onChange={(e) => setMessage(e.target.value)} />
+          <div className="row">
+            <button type="button" disabled={busy || writing} title="The agent of the orchestrator writes the message from the checked files. This uses tokens." onClick={write}>
+              <Sparkles size={14} />{writing ? 'Writing the message' : 'Generate message'}
+            </button>
+            <button className={push ? '' : 'primary'} disabled={busy || writing || !message.trim()} title={`Commits to ${branch}. It does not push.`}>
+              <GitCommitHorizontal size={15} />Commit {count(chosen.length, 'file')} to <span className="ellipsis">{branch}</span>
+            </button>
+            {push && (
+              <button type="button" className="primary" disabled={busy || writing || !message.trim()} title={`Commits, then pushes all commits of ${branch} to ${push.remote}/${branch}.`} onClick={() => commit(true)}>
+                <ArrowUp size={14} />Commit and push
+              </button>
+            )}
+          </div>
         </form>
+      ) : push && push.commits > 0 && (
+        <footer className="changes-bar">
+          <p>{count(push.commits, 'commit')} not pushed</p>
+          <button className="primary" disabled={busy} title={`Pushes to ${push.remote}/${branch}.`} onClick={() => act(() => api.push(conversation.id))}><ArrowUp size={14} />Push <span className="ellipsis">{branch}</span></button>
+        </footer>
       ) : <p className="muted">This project is not a git repository, so there is no commit.</p>)}
     </div>
   )

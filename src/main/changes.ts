@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { isCovered } from '../shared/scope.ts'
@@ -56,9 +57,9 @@ export class Changes {
     return this.run(cwd, ['--literal-pathspecs', ...args], input)
   }
 
-  private run(cwd: string, args: string[], input?: string): Promise<string> {
+  private run(cwd: string, args: string[], input?: string, env = this.env): Promise<string> {
     return new Promise((resolve, reject) => {
-      const child = execFile('git', args, { cwd, env: this.env, maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) =>
+      const child = execFile('git', args, { cwd, env, maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) =>
         error ? reject(new Error((stderr || stdout).trim() || error.message)) : resolve(stdout))
       child.stdin?.on('error', () => {}) // Git can stop before it reads everything.
       child.stdin?.end(input)
@@ -328,10 +329,14 @@ export class Changes {
     const [ahead, behind] = (counts ?? '').split(' ').map((n) => Math.abs(Number(n)))
     const born = oid !== undefined && oid !== '(initial)'
     const log = born ? await this.git(path, ['log', '-5', '-z', '--no-show-signature', '--format=%h%x09%cI%x09%s']) : ''
+    const named = branch === '(detached)' ? null : branch ?? null
+    const remote = named && born ? await this.pushRemote(path, named) : null
     return {
-      branch: branch === '(detached)' ? null : branch ?? null, head: born ? oid.slice(0, 7) : null,
+      branch: named, head: born ? oid.slice(0, 7) : null,
       // The counts are missing when the remote branch is gone.
       upstream: upstream && counts ? { name: upstream, ahead, behind } : null,
+      // Not the counts above, because a new branch follows no remote branch yet.
+      push: remote ? { remote, commits: Number(await this.git(path, ['rev-list', '--count', 'HEAD', '--not', `--remotes=${remote}`])) } : null,
       files: lines.filter((l) => !l.startsWith('#')).map((l) => {
         if (l[0] === '?') return { path: l.slice(2), status: 'added' }
         const fields = l.split(' ')
@@ -348,12 +353,62 @@ export class Changes {
     }
   }
 
-  /** Commits only the given files. Other changes, also staged ones, stay as they are. */
-  async commit(conversationId: number, paths: string[], message: string): Promise<string> {
+  /** The remote that git itself would push the branch to. Null when git would not know one either. */
+  private async pushRemote(path: string, branch: string): Promise<string | null> {
+    const chosen = (await this.git(path, ['for-each-ref', '--format=%(push:remotename)', `refs/heads/${branch}`])).trim()
+    const all = (await this.git(path, ['remote'])).split('\n').filter(Boolean)
+    return all.find((r) => r === chosen) ?? all.find((r) => r === 'origin') ?? (all.length === 1 ? all[0] : null)
+  }
+
+  /** Pushes to the branch with the same name, never by force. Returns the name of the remote branch. */
+  async push(conversationId: number): Promise<string> {
     const { path } = this.store.projectOf(conversationId)
+    const info = await this.info(path)
+    if (!info?.branch) throw new Error('No branch is checked out, so there is nothing to push.')
+    if (!info.push) throw new Error('This repository has no remote to push to. Add one with "git remote add origin" and the address.')
+    // The branch keeps the remote branch that it follows already.
+    await this.git(path, ['push', '-q', ...(info.upstream ? [] : ['-u']), info.push.remote, `HEAD:refs/heads/${info.branch}`])
+    return `${info.push.remote}/${info.branch}`
+  }
+
+  /** Starts a branch at the current commit and switches to it. Uncommitted changes stay in the files. */
+  async createBranch(conversationId: number, name: string): Promise<void> {
+    await this.git(this.store.projectOf(conversationId).path, ['switch', '-q', '--no-track', '-c', name])
+  }
+
+  private async committable(path: string, paths: string[]): Promise<string[]> {
     const tracked = new Set((await this.git(path, ['ls-files', '-z', '--', ...paths])).split('\0'))
     const known = paths.filter((p) => tracked.has(p) || existsSync(join(path, p)))
     if (!known.length) throw new Error('These files have nothing to commit.')
+    return known
+  }
+
+  /** What a commit of these files would hold, and the subjects of the latest commits. The index of the user stays as it is. */
+  async commitPreview(conversationId: number, paths: string[]): Promise<{ diff: string; subjects: string }> {
+    const { path } = this.store.projectOf(conversationId)
+    const known = await this.committable(path, paths)
+    mkdirSync(this.dir, { recursive: true })
+    const index = join(this.dir, `${randomUUID()}.index`)
+    const git = (...args: string[]) => this.run(path, ['--literal-pathspecs', ...args], undefined, { ...this.env, GIT_INDEX_FILE: index })
+    try {
+      const born = await this.git(path, ['rev-parse', '--verify', '-q', 'HEAD']).then(() => true, () => false)
+      if (born) await git('read-tree', 'HEAD')
+      await git('add', '-A', '--', ...known)
+      const options = ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '--relative']
+      const stat = await git(...options, '--stat', '--', ...known), patch = await git(...options, '-p', '--', ...known)
+      return {
+        diff: `${stat}\n${patch.length > MAX_REPORT ? `${patch.slice(0, MAX_REPORT)}\nThe rest is cut off.` : patch}`,
+        subjects: born ? (await this.git(path, ['log', '-10', '--no-show-signature', '--format=%s'])).trim() : ''
+      }
+    } finally {
+      rmSync(index, { force: true })
+    }
+  }
+
+  /** Commits only the given files. Other changes, also staged ones, stay as they are. */
+  async commit(conversationId: number, paths: string[], message: string): Promise<string> {
+    const { path } = this.store.projectOf(conversationId)
+    const known = await this.committable(path, paths)
     await this.git(path, ['add', '-A', '--', ...known])
     await this.git(path, ['commit', '-q', `--message=${message}`, '--', ...known])
     return (await this.git(path, ['rev-parse', '--short', 'HEAD'])).trim()

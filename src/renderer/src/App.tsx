@@ -167,7 +167,7 @@ export function App() {
       <div className={`stage ${snapshot && project ? (solo ? 'solo' : 'split') : ''}`} inert={!!page || usage}>
       {snapshot && project ? (
         <>
-          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} git={git.info} onPanel={setPanel} onTeam={team} onTools={toggleTools} />
+          <Chat key={snapshot.conversation.id} snapshot={snapshot} project={project} solo={solo} roles={members} agents={agents} attempt={attempt} git={git} onPanel={setPanel} onTeam={team} onTools={toggleTools} />
           {!solo && <div className="splitter" onPointerDown={resizeChat} />}
           {!solo && <BoardPane snapshot={snapshot} checks={!!project.checks?.length} live={live} onLive={setLive} roles={members} agents={agents} panel={panel} onPanel={setPanel} attempt={attempt} />}
         </>

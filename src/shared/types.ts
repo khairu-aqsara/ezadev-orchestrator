@@ -321,6 +321,8 @@ export interface GitInfo {
   head: string | null
   /** The remote branch that this one follows, and the commits that differ. */
   upstream: { name: string; ahead: number; behind: number } | null
+  /** Where a push goes, and the commits that this remote does not have. Null without a branch or a remote. */
+  push: { remote: string; commits: number } | null
   /** Uncommitted files. */
   files: { path: string; status: 'added' | 'modified' | 'deleted' | 'conflict' }[]
   /** The latest ones, newest first. */
@@ -428,6 +430,12 @@ export interface Api {
   changes(conversationId: number, taskId: number | null): Promise<ChangeSet>
   /** Returns the short hash of the commit. */
   commit(conversationId: number, paths: string[], message: string): Promise<string>
+  /** The agent of the orchestrator writes it from the changes of these files. */
+  commitMessage(conversationId: number, paths: string[]): Promise<string>
+  /** Pushes the current branch. */
+  push(conversationId: number): Promise<void>
+  /** Starts a branch at the current commit and switches to it. */
+  createBranch(conversationId: number, name: string): Promise<void>
   sendBack(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>
   /** The orchestrator checks the comments, and rejects a task when they are right. */
   object(conversationId: number, comments: { taskId: number; text: string }[]): Promise<void>

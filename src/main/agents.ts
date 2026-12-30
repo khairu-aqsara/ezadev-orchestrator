@@ -11,7 +11,7 @@ import { usesCodeGraph } from './guard.ts'
 import { launchable, onWindows } from './processes.ts'
 import { BOARD_SERVER } from './policy.ts'
 import type { Instructions } from './instructions.ts'
-import type { Agent, AgentOptions, Choice, Settings, Tools, Usage } from '../shared/types.ts'
+import type { Agent, AgentChoice, AgentOptions, Choice, Settings, Tools, Usage } from '../shared/types.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -100,6 +100,12 @@ export function modelName(option: ConfigOption | undefined): string {
   // Claude calls its own choice "Default" and names the model in the description.
   return (current?.value === 'default' && current.description) || current?.name || option?.currentValue || ''
 }
+
+/** For one answer without tools. */
+const ASK_MS = 3 * 60_000
+
+/** Models often put a code block around a text that the user will copy. */
+const withoutFence = (text: string): string => /^```\w*\n([\s\S]*?)\n?```$/.exec(text.trim())?.[1].trim() ?? text.trim()
 
 /** So that an agent cannot repeat a refused call forever. */
 const MAX_REFUSALS = 10
@@ -211,6 +217,55 @@ export class LocalAgents implements AgentRunner {
     })
   }
 
+  /** One question in an empty session outside the project. The agent gets no tools, or the app refuses them. */
+  async ask(choice: AgentChoice, text: string): Promise<{ text: string; sessionId: string; model: string; usage: Usage | null; cost: number | null }> {
+    const agent = this.agent(choice.agentId)
+    mkdirSync(this.probeDir, { recursive: true })
+    const spec = this.launch(agent)
+    // OpenCode allows MCP tools of the user by default.
+    if (agent.kind === 'opencode') spec.env = { ...spec.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { '*': 'deny' } }) }
+    let answer = '', cost: number | null = null
+    const connection = new AcpConnection(spec, this.probeDir, {
+      onPermission: async () => false,
+      onUpdate: (update) => {
+        // Text before a tool call is not the answer.
+        if (update.sessionUpdate === 'tool_call') answer = ''
+        if (update.sessionUpdate === 'agent_message_chunk') answer += update.content?.text ?? ''
+        if (update.sessionUpdate === 'usage_update') cost = (update.cost as { amount?: number } | undefined)?.amount ?? cost
+      }
+    })
+    let late = false
+    const timer = setTimeout(() => { late = true; connection.close() }, ASK_MS)
+    try {
+      await connection.initialize()
+      const info = await this.newSession(connection, agent, {
+        cwd: this.probeDir, mcpServers: [],
+        ...(agent.kind === 'claude' && { _meta: { claudeCode: { options: { tools: [], strictMcpConfig: true } } } })
+      })
+      await this.setAskingMode(connection, agent, info)
+      await this.choose(connection, info, 'model', choice.model)
+      if (offers(byCategory(info, 'thought_level'), choice.effort)) await this.choose(connection, info, 'thought_level', choice.effort)
+      const { usage } = await connection.prompt(info.sessionId, text)
+      await connection.discardSession(info.sessionId)
+      if (!answer.trim()) throw new Error(`${agent.label} gave no answer. Try again.`)
+      return { text: withoutFence(answer), sessionId: info.sessionId, model: modelName(byCategory(info, 'model')), usage, cost }
+    } catch (e) {
+      throw late ? new Error(`${agent.label} did not answer in ${ASK_MS / 60_000} minutes. Try again.`) : e
+    } finally {
+      clearTimeout(timer)
+      connection.close()
+    }
+  }
+
+  /** The mode that asks. Without it a profile in "auto" pushes to a remote with no question. */
+  private async setAskingMode(connection: AcpConnection, agent: Agent, info: SessionInfo): Promise<void> {
+    const has = (mode: string): boolean => !!info.modes?.availableModes.some((m) => m.id === mode)
+    if (has('default')) await connection.setMode(info.sessionId, 'default')
+    if (agent.kind !== 'codex') return
+    if (!has(CODEX_MODE)) throw new Error('Codex does not offer the mode in which it asks before each command and edit, so this app cannot use it. A rule of your organization or an update of Codex can cause this.')
+    await connection.setMode(info.sessionId, CODEX_MODE)
+  }
+
   async open(options: OpenOptions): Promise<AgentHandle> {
     const agent = this.agent(options.role.agentId)
     const codegraph = this.required('codegraph', 'CodeGraph'), rtk = this.required('rtk', 'RTK')
@@ -270,12 +325,7 @@ export class LocalAgents implements AgentRunner {
       }
       const { sessionId } = info
       if (agent.kind === 'opencode' && !seat.asks()) throw new Error('OpenCode did not load the plugin of this app, so it would use MCP tools without asking you. An update of OpenCode can cause this.')
-      // The mode that asks. Without it a profile in "auto" pushes to a remote with no question.
-      if (info.modes?.availableModes.some((m) => m.id === 'default')) await connection.setMode(sessionId, 'default')
-      if (agent.kind === 'codex') {
-        if (!info.modes?.availableModes.some((m) => m.id === CODEX_MODE)) throw new Error('Codex does not offer the mode in which it asks before each command and edit, so this app cannot use it. A rule of your organization or an update of Codex can cause this.')
-        await connection.setMode(sessionId, CODEX_MODE)
-      }
+      await this.setAskingMode(connection, agent, info)
       let { model, effort } = options.role
       if (resumed) {
         // An old session keeps its last choice, also after the user went back to the default.
